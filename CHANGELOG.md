@@ -1,0 +1,128 @@
+# BD Map Editor - Changelog
+
+## v2.0.0 (2026-12-11) - Production
+- Standalone Windows build (BDMapEditor.exe), app icon + splash
+- New Map, Recent files, Settings (persisted), Help, About
+- Unsaved-changes warning on quit/new, dirty * in window title
+- Autosave recovery prompt on startup, editor log file
+- USER-MANUAL.md, LICENSE.txt, Inno Setup installer script
+
+## v1.8 - Shift road controls (angle snap / insert node / height)
+## v1.7 - Debug self-test (21 checks), sector fix, parser hardening
+## v1.6 - Prefab node terrain, patch tessellation/noise, road flags, Trigger
+## v1.5 - Terrain material, snap-connect, copy/paste/default, Sign, semaphores
+## v1.4 - Roadside spline objects + import
+## v1.3 - Multiple connection points
+## v1.2 - 3D model preview, click-to-add points
+## v1.1 - Connection points, stats, suggestions
+## Part 1-8 - Shell, road, sides, patch, prefab, bridge, import, export
+
+## v2.1.0 (2026-12-11) - More export options
+- Export OBJ + MTL (full 3D map, materials by color)
+- Export top-down map PNG 2048px (roads/prefabs/patches/triggers,
+  200m sector grid, north arrow) for UI/minimap
+- Export sector pack: 200m sector JSON files + index.json
+- GLB export now also includes signs + map objects
+
+## v2.2.0 (2026-12-11) - Custom .bdmap format
+- .bdmap is now a packed custom format: manifest.json (format/editor
+  version, date, SHA-256 checksum) + map.json + all imported assets.
+  One file = portable map, share/backup easily.
+- Save Map writes .bdmap pack (+ .bak); Export adds .bdmap option.
+- Load auto-detects new pack vs old plain-JSON .bdmap (both work),
+  verifies checksum, extracts assets into the library.
+- Asset library moved to user:// so import works in exported .exe.
+
+## v2.3.0 (2026-12-11) - Engine export packs
+- Unity pack (.unitypack): map GLB/OBJ/JSON/PNG/.bdmap + assets +
+  BDMapImporter.cs editor script. Render pipeline auto-detect:
+  URP (Universal Render Pipeline/Lit), HDRP (HDRP/Lit), Built-in (Standard).
+  Importer builds road meshes, junctions, signs, trigger colliders.
+- Unreal pack (.unrealpack): GLB/OBJ/JSON + roads/triggers/signs CSV
+  (Unreal cm coordinates) for DataTable/Blueprint spawning.
+- Godot pack (.godotpack): GLB/JSON + bdmap_loader.gd runtime loader
+  (roads, signs, trigger Area3D, placed GLB assets).
+
+## v2.4.0 (2026-12-11) - Water + Unity .bdmap import
+- Water item type: click-place water plane, presets Pond/River/Lake/Sea,
+  size/level/flow speed/wave height panel, drag/R/Del, saved in .bdmap,
+  included in GLB/OBJ export. Procedural shaders/water.gdshader
+  (waves + fresnel + sparkle, no texture).
+- Unity BDMapImporter.cs: new menu "BD Map > Import .bdmap" - opens the
+  .bdmap pack directly, unpacks assets to Assets/BDMap/ImportedAssets,
+  builds roads/junctions/signs/triggers/water (URP/HDRP/Built-in).
+- Godot loader + Unreal water.csv include water data.
+
+## v2.5.0 (2026-12-11) - Content Browser
+- Assets window now has an ETS2-style Content Browser: live rotating 3D
+  model thumbnails in a grid (name + category + format), search box,
+  single click selects (configure + preview), double click selects and
+  places the model in the map. Selected card highlighted green.
+
+## v2.6.0 (2026-12-11) - Content Browser redesign
+- Full-window container layout: header (search + category filter + import),
+  scrollable 5-column card grid, fixed detail column with live rotating
+  preview, stats, Place/Configure buttons. Layout stays correct with any
+  number of models; card thumbnails render once for performance.
+- Assets button opens the Content Browser; Configure opens the old
+  configure window (points/scale).
+
+## v2.7.0 (2026-12-12) - Gizmo + road connect + quick tools
+- RGB transform gizmo: click any object/point (box, placed model, sign,
+  trigger, water, prefab, patch, road node) and red X / green Y / blue Z
+  arrows appear; drag an arrow to move along that axis (snapped).
+- Finished road connect: Road mode click another road's end node to merge
+  into one road; New Road then click a finished road's end to continue it;
+  click own start node to close a loop.
+- Vertical quick-tools toolbar (Select/Move/Rotate/Scale/Road/Prefab/
+  Patch/Sign/Trigger/Water/Assets/Add Box) with tooltips.
+
+## v2.8.0 (2026-12-12) - Graphics upgrade + Sculta starter models
+- Starter models generated with Sculta (github.com/wrong-nebula/sculta,
+  Rust 3D modeling engine): bd_house, bd_shop, bd_lamp, bd_sign, bd_tree
+  GLB in the asset library (sources in assets_source/*.sculta), placed in
+  the demo map instead of plain low-poly boxes.
+- Rendering: procedural sky + sky ambient/reflections, SSAO, glow,
+  filmic tonemap + color adjustment, light fog, MSAA 4x + FXAA,
+  soft shadows, anisotropic filtering.
+- Vegetation: 3-cluster canopies with color variation, hi-segment
+  spheres, tapered trunks. Grass ground uses noise shader.
+
+## v2.9.0 (2026-12-12) - More Sculta BD models in the map
+- 7 new Sculta-generated models seeded + placed in demo map:
+  bd_busstop, bd_teastall (cha dokan), bd_mosque (dome + minaret),
+  bd_fuelpump (canopy + 2 pumps), bd_rickshaw, bd_cone, bd_divider.
+  Sources in assets_source/*.sculta. Library now 12 starter models.
+
+## v2.9.1 (2026-12-12) - Shortcut hints in status bar
+- Bottom status bar now shows shortcut keys on the right:
+  WASD/QE fly, wheel zoom, R rotate, Del delete, Enter finish road,
+  Ctrl+S save, Ctrl+Z/Y undo/redo, Ctrl+D duplicate, Shift+Click road.
+
+## v2.10.0 (2026-12-12) - Contextual properties panel
+- Settings no longer permanently shown: Position/Rotation/Scale only
+  when a box object is selected; Bezier Patch settings only in Patch
+  mode; Bridge only in Road mode; Road Sides only Road/Terrain;
+  Prefab only in Prefab mode. Selected model/sign/trigger/water/node
+  shows name + position + hints in Properties.
+
+## v2.11.0 (2026-12-12) - Bridge Wizard + railing/divider + RoadArchitect assets
+- Bridge Wizard panel (Road mode > Bridge Wizard...): bridge type
+  Beam / Causeway / Arch / Suspension (towers + main cables + hangers),
+  curvature follows road spline; height control; instant apply.
+- Railing types: W-Beam, K-Rail (jersey), Concrete, Steel Tube, Cable.
+- Center dividers: K-Rail, Concrete, Grass, K-Rail + Lamps,
+  K-Rail + Blinders (10m+ wide roads). Railing/Divider-only apply too.
+- RoadArchitect (MIT, github.com/MicroGSD/RoadArchitect) meshes converted
+  FBX->GLB and seeded in library: ra_krail, ra_wbeam, ra_cable_barrier,
+  ra_sidewalk, ra_railing1/3/4, ra_bridge_base, ra_barrel, ra_cone,
+  ra_warning_sign + road textures in textures/. See THIRD-PARTY.txt.
+- Bridge/railing/divider settings saved in .bdmap.
+
+## v2.12.0 (2026-12-12) - In-app update system (GitHub Releases)
+- On startup (3s) + top "Update" button: checks
+  github.com/rafsanrakibdskm75/BD-Map-Editor latest release.
+- Newer version -> popup with release notes; Download & Install
+  downloads the release zip with progress, then an updater script
+  extracts over the install folder and relaunches the editor.
+- Needs a public GitHub repo with a Release containing the Windows zip.

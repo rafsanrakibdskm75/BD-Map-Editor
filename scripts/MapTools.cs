@@ -1,0 +1,342 @@
+using Godot;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+// Part 8: sectors, validation, export (JSON + GLB), autosave.
+public partial class Main
+{
+    Panel _reportPanel;
+    RichTextLabel _reportText;
+    Label _sectorLabel;
+    FileDialog _exportDialog;
+    double _autosaveTimer;
+
+    void BuildMapToolsUi(Control root, Panel top)
+    {
+        MakeButton("Check", new Vector2(1155, 4), top, ShowValidation);
+        MakeButton("Export", new Vector2(1225, 4), top,
+            () => _exportDialog.PopupCentered(new Vector2I(900, 560)));
+        _sectorLabel = MakeLabel("", new Vector2(1310, 8), top, 14);
+
+        _reportPanel = MakePanel(new Rect2(420, 110, 700, 580));
+        _reportPanel.Visible = false;
+        root.AddChild(_reportPanel);
+        MakeLabel("MAP VALIDATION (Part 8)", new Vector2(16, 12), _reportPanel, 16);
+        MakeButton("Close", new Vector2(610, 10), _reportPanel, () => _reportPanel.Visible = false);
+        _reportText = new RichTextLabel { Position = new Vector2(16, 52), Size = new Vector2(668, 505), ScrollActive = true };
+        _reportPanel.AddChild(_reportText);
+
+        _exportDialog = new FileDialog { FileMode = FileDialog.FileModeEnum.SaveFile, Access = FileDialog.AccessEnum.Filesystem };
+        _exportDialog.Filters = new[] {
+            "*.bdmap ; BD Map Custom Format (map + assets packed)",
+            "*.glb ; 3D Map GLB (Blender/Unity/Unreal)",
+            "*.obj ; 3D Map OBJ + MTL",
+            "*.png ; Top-down Map PNG (UI map)",
+            "*.sectorpack ; Sector Pack (200m sector folder + index)",
+            "*.unitypack ; Unity Pack (URP / Built-in / HDRP)",
+            "*.unrealpack ; Unreal Engine Pack",
+            "*.godotpack ; Godot Pack",
+            "*.json ; Map Data JSON" };
+        _exportDialog.CurrentFile = "map_export.glb";
+        _exportDialog.FileSelected += path =>
+        {
+            string lower = path.ToLowerInvariant();
+            if (lower.EndsWith(".bdmap")) ExportBdmap(path);
+            else if (lower.EndsWith(".obj")) ExportObj(path);
+            else if (lower.EndsWith(".png")) ExportTopPng(path);
+            else if (lower.EndsWith(".sectorpack")) ExportSectors(path);
+            else if (lower.EndsWith(".unitypack")) ExportUnityPack(path);
+            else if (lower.EndsWith(".unrealpack")) ExportUnrealPack(path);
+            else if (lower.EndsWith(".godotpack")) ExportGodotPack(path);
+            else if (lower.EndsWith(".json"))
+            {
+                File.WriteAllText(path, Snapshot());
+                SetStatus("Exported map JSON: " + path);
+            }
+            else ExportGlb(path);
+        };
+        AddChild(_exportDialog);
+    }
+
+    // sector = 200m cell, ETS2 style
+    void UpdateSectorLabel()
+    {
+        if (_sectorLabel == null) return;
+        int sx = Mathf.FloorToInt(_camTarget.X / 200f);
+        int sz = Mathf.FloorToInt(_camTarget.Z / 200f);
+        _sectorLabel.Text = $"Sector [{sx},{sz}]  ({_camTarget.X:0},{_camTarget.Z:0})  " +
+            $"R:{_roads.Count} P:{_prefabs.Count} A:{_placedAssets.Count}";
+    }
+
+    void TickAutosave(double delta)
+    {
+        _autosaveTimer += delta;
+        if (_autosaveTimer < _autosaveSeconds) return;
+        _autosaveTimer = 0;
+        try
+        {
+            var path = ProjectSettings.GlobalizePath("user://autosave.bdmap");
+            File.WriteAllText(path, Snapshot());
+        }
+        catch { /* autosave must never crash the editor */ }
+    }
+
+    List<string> ValidateMap()
+    {
+        var issues = new List<string>();
+        foreach (var road in _roads)
+        {
+            if (road.Nodes.Count < 2) issues.Add($"[ERROR] {road.Name}: 2 node-er kom.");
+            foreach (var end in new[] { road.Nodes.FirstOrDefault(), road.Nodes.LastOrDefault() })
+            {
+                bool connected =
+                    _prefabs.Any(p => PrefabArmEnds(p).Any(n => n.DistanceTo(end) < 3f)) ||
+                    _roads.Where(r => r != road).Any(r => r.Nodes.Any(n => n.DistanceTo(end) < 3f));
+                if (!connected)
+                    issues.Add($"[WARN] {road.Name}: ek matha connect kora nai ({end.X:0},{end.Z:0}).");
+            }
+            if (road.Bridge && road.BridgeHeight < 3f)
+                issues.Add($"[WARN] {road.Name}: bridge height {road.BridgeHeight}m kom, niche gari jabe na.");
+            if (!road.Bridge && road.TerrainSize == 0)
+                issues.Add($"[WARN] {road.Name}: terrain size 0 (bridge na hole pashe faka dekhabe).");
+        }
+        foreach (var prefab in _prefabs)
+        {
+            bool anyRoad = PrefabArmEnds(prefab).Any(n =>
+                _roads.Any(r => r.Nodes.Any(rn => rn.DistanceTo(n) < 3f)));
+            if (!anyRoad) issues.Add($"[WARN] Prefab ({prefab.Type}) at ({prefab.Center.X:0},{prefab.Center.Z:0}): kono road connect kora nai.");
+        }
+        foreach (var patch in _patches)
+            if (patch.SizeX < 2 || patch.SizeZ < 2)
+                issues.Add("[WARN] Bezier patch khub choto.");
+        foreach (var placed in _placedAssets)
+        {
+            var def = _assetDefs.FirstOrDefault(d => d.Name == placed.DefName);
+            if (def == null || !File.Exists(Path.Combine(AssetsDir(), def.RelPath)))
+                issues.Add($"[ERROR] Placed asset {placed.DefName}: file missing.");
+        }
+        if (_roads.Count == 0)
+            issues.Add("[WARN] Map faka.");
+        return issues;
+    }
+
+    void ShowValidation()
+    {
+        var issues = ValidateMap();
+        var lines = new List<string>
+        {
+            $"Roads: {_roads.Count}   Prefabs: {_prefabs.Count}   Patches: {_patches.Count}",
+            $"Placed assets: {_placedAssets.Count}   Library: {_assetDefs.Count}   Objects: {_objectsRoot.GetChildCount()}",
+            ""
+        };
+        if (issues.Count == 0) lines.Add("✓ Kono problem nai. Map export-ready.");
+        else { lines.Add($"{issues.Count} problem pawa geche:"); lines.AddRange(issues); }
+        _reportText.Text = string.Join("\n", lines);
+        _reportPanel.Visible = true;
+        SetStatus($"Validation: {issues.Count} issue(s).");
+    }
+
+    void ExportGlb(string path)
+    {
+        try
+        {
+            var exportRoot = new Node3D { Name = "BDMapExport" };
+            foreach (var holder in ExportRoots())
+            {
+                if (holder == null) continue;
+                var copy = holder.Duplicate() as Node3D;
+                StripMarkers(copy);
+                exportRoot.AddChild(copy);
+            }
+            AddChild(exportRoot);
+            var doc = new GltfDocument();
+            var state = new GltfState();
+            var err = doc.AppendFromScene(exportRoot, state);
+            if (err == Error.Ok) err = doc.WriteToFilesystem(state, path);
+            exportRoot.QueueFree();
+            SetStatus(err == Error.Ok ? "Exported GLB: " + path : "GLB export FAILED: " + err);
+            if (err == Error.Ok) GD.Print("GLB_EXPORT_OK " + path);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("GLB export FAILED: " + ex.Message);
+        }
+    }
+
+    static void StripMarkers(Node node)
+    {
+        foreach (var child in node.GetChildren().ToArray())
+        {
+            string n = child.Name.ToString();
+            if (n.StartsWith("Node_") || n.StartsWith("Center") || n.StartsWith("Ctrl_") || n.StartsWith("Arrow") || n.StartsWith("EntryPoint") || n.StartsWith("ExitPoint"))
+            {
+                node.RemoveChild(child); // immediate: export runs same frame
+                child.QueueFree();
+            }
+            else StripMarkers(child);
+        }
+    }
+}
+
+public partial class Main
+{
+    // Debug self-test: run with -- --self-test ; prints PASS/FAIL lines, then quits.
+    void RunSelfTest()
+    {
+        int pass = 0, fail = 0;
+        void Check(string name, bool ok, string detail = "")
+        {
+            GD.Print($"SELFTEST {(ok ? "PASS" : "FAIL")} {name} {detail}");
+            if (ok) pass++; else fail++;
+        }
+        try
+        {
+            Check("roads-loaded", _roads.Count >= 2, $"roads={_roads.Count}");
+            Check("prefabs-loaded", _prefabs.Count >= 1, $"prefabs={_prefabs.Count}");
+            Check("patches-loaded", _patches.Count >= 1, $"patches={_patches.Count}");
+            Check("library-loaded", _assetDefs.Count >= 1, $"assets={_assetDefs.Count}");
+            Check("placed-asset", _placedAssets.Count >= 1, $"placed={_placedAssets.Count}");
+            Check("signs-loaded", _signs.Count >= 1, $"signs={_signs.Count}");
+            Check("triggers-loaded", _triggers.Count >= 1, $"triggers={_triggers.Count}");
+
+            var demo = _assetDefs.FirstOrDefault(d => d.Name == "demo_house");
+            Check("demo-house-exists", demo != null);
+            if (demo != null)
+            {
+                ComputeAssetStats(demo);
+                Check("obj-stats", demo.Vertices > 0 && demo.Faces > 0,
+                    $"verts={demo.Vertices} faces={demo.Faces}");
+                Check("connection-points", demo.Points.Count >= 2, $"points={demo.Points.Count}");
+                var node = LoadAssetNode(demo);
+                Check("obj-load", node != null);
+                node?.Free();
+            }
+
+            // spline + side objects
+            var road = _roads[0];
+            var pts = SampleSpline(road.Nodes);
+            Check("spline-samples", pts.Count > road.Nodes.Count, $"pts={pts.Count}");
+            Check("side-object-set", !string.IsNullOrEmpty(road.SideObjectName), road.SideObjectName);
+
+            // snapshot roundtrip
+            string json = Snapshot();
+            Check("snapshot-json", json.Length > 100 && json.Contains("Road_01"), $"len={json.Length}");
+            int roadsBefore = _roads.Count, signsBefore = _signs.Count, trigBefore = _triggers.Count;
+            Restore(json);
+            Check("restore-roundtrip",
+                _roads.Count == roadsBefore && _signs.Count == signsBefore && _triggers.Count == trigBefore,
+                $"roads={_roads.Count} signs={_signs.Count} triggers={_triggers.Count}");
+            string json2 = Snapshot();
+            Check("snapshot-stable", json2.Length == json.Length, $"len2={json2.Length}");
+
+            // undo/redo
+            PushUndo();
+            _roads[0].TerrainSize = 99f;
+            Undo();
+            Check("undo-works", _roads[0].TerrainSize != 99f, $"terrain={_roads[0].TerrainSize}");
+
+            // validation runs
+            var issues = ValidateMap();
+            Check("validation-runs", issues != null, $"issues={issues.Count}");
+
+            // GLB export to temp
+            string glbPath = ProjectSettings.GlobalizePath("user://selftest_export.glb");
+            ExportGlb(glbPath);
+            Check("glb-export", System.IO.File.Exists(glbPath) &&
+                new System.IO.FileInfo(glbPath).Length > 1000,
+                System.IO.File.Exists(glbPath) ? $"{new System.IO.FileInfo(glbPath).Length} bytes" : "missing");
+
+            // prefab arms + semaphores
+            Check("prefab-arms", PrefabArmEnds(_prefabs[0]).Count == 4);
+            Check("patch-tessellation", _patches[0].Tessellation >= 2);
+            Check("water-item", _waters.Count >= 1 && GD.Load<Shader>("res://shaders/water.gdshader") != null, _waters.Count.ToString());
+            Check("unity-bdmap-import", UnityImporterScript.Contains("Import .bdmap") && UnityImporterScript.Contains("ZipFile"));
+            Check("content-browser", _browserCards.Count >= 1, _browserCards.Count.ToString());
+            // gizmo: attach to a point, drag X arrow in screen space
+            var gizmoPos = new Vector3(10, 0, 10);
+            AttachGizmo(() => gizmoPos, p => gizmoPos = p, "selftest");
+            UpdateGizmo();
+            var gOrigin = _camera.UnprojectPosition(gizmoPos);
+            var gTip = _camera.UnprojectPosition(gizmoPos + Vector3.Right * _gizmoLength);
+            bool gizmoPress = TryGizmoPress((gOrigin + gTip) / 2f);
+            DragGizmoMotion((gOrigin + gTip) / 2f + (gTip - gOrigin) * 0.5f);
+            _gizmoAxis = -1;
+            Check("gizmo-arrows", gizmoPress && _gizmo.Visible && gizmoPos.X > 10f, gizmoPos.ToString());
+            DetachGizmo();
+            // road connect: merge two finished roads by clicking end node
+            string beforeMerge = Snapshot();
+            var roadA = new RoadData { Name = "MergeA", Width = 7, Nodes = new() { new(55,0,55), new(75,0,55) } };
+            var roadB = new RoadData { Name = "MergeB", Width = 7, Nodes = new() { new(75,0,55), new(95,0,65), new(115,0,65) } };
+            _roads.Add(roadA); _roads.Add(roadB); _currentRoad = roadA;
+            var endScreen = _camera.UnprojectPosition(roadB.Nodes[0] + Vector3.Up * 0.4f);
+            bool merged = TryRoadConnectPress(endScreen, false);
+            Check("road-connect-merge", merged && roadA.Nodes.Count == 4 && !_roads.Contains(roadB),
+                roadA.Nodes.Count.ToString());
+            Restore(beforeMerge);
+            Check("quick-tools", _quickButtons.Count >= 10, _quickButtons.Count.ToString());
+            Check("sculta-starter-assets",
+                new[] { "bd_house", "bd_shop", "bd_lamp", "bd_sign", "bd_tree", "bd_busstop", "bd_teastall", "bd_mosque", "bd_fuelpump", "bd_cone", "bd_divider", "bd_rickshaw" }
+                    .All(n => _assetDefs.Any(d => d.Name == n)),
+                string.Join(",", _assetDefs.Select(d => d.Name)));
+            UpdatePropertiesPanel();
+            Check("contextual-properties",
+                _patchControls.Count > 0 && _patchControls.TrueForAll(c => !c.Visible)
+                && _bridgeControls.TrueForAll(c => !c.Visible),
+                $"patch={_patchControls.Count} bridge={_bridgeControls.Count}");
+            Check("bridge-wizard", _bridgeWizard != null && BridgeTypes.Length == 4
+                && RailingTypes.Length == 5 && DividerTypes.Length == 6, "types ok");
+            Check("updater", _updatePanel != null && IsNewer("v2.13.0", "2.12.0")
+                && !IsNewer("v2.12.0", "2.12.0") && !IsNewer("v2.11.0", "2.12.0"), UpdateRepo);
+            Check("production-version", AppVersion == "2.12.0", AppVersion);
+            foreach (var (ext, fn) in new (string, System.Action<string>)[]
+                { ("unitypack", ExportUnityPack), ("unrealpack", ExportUnrealPack), ("godotpack", ExportGodotPack) })
+            {
+                string packPath = ProjectSettings.GlobalizePath($"user://selftest.{ext}");
+                fn(packPath);
+                bool ok = System.IO.File.Exists(packPath);
+                if (ok)
+                {
+                    using var z = System.IO.Compression.ZipFile.OpenRead(packPath);
+                    ok = z.Entries.Any(e => e.FullName == "map.json") &&
+                         z.Entries.Any(e => e.FullName.StartsWith("README"));
+                }
+                Check(ext + "-export", ok);
+            }
+            string bdmapPath = ProjectSettings.GlobalizePath("user://selftest_map.bdmap");
+            WriteBdmap(bdmapPath);
+            string roundtrip = ReadBdmapOrJson(bdmapPath);
+            Check("bdmap-pack-roundtrip", roundtrip.Contains("Road_01"),
+                $"{new System.IO.FileInfo(bdmapPath).Length} bytes");
+            string plainPath = ProjectSettings.GlobalizePath("user://selftest_old.bdmap");
+            System.IO.File.WriteAllText(plainPath, Snapshot());
+            Check("bdmap-old-json-compat", ReadBdmapOrJson(plainPath).Contains("Road_01"));
+            string objPath = ProjectSettings.GlobalizePath("user://selftest_export.obj");
+            ExportObj(objPath);
+            Check("obj-export", System.IO.File.Exists(objPath) &&
+                System.IO.File.ReadAllText(objPath).Contains("\nf "),
+                System.IO.File.Exists(objPath) ? $"{new System.IO.FileInfo(objPath).Length} bytes" : "missing");
+            string pngPath = ProjectSettings.GlobalizePath("user://selftest_map.png");
+            ExportTopPng(pngPath);
+            Check("png-export", System.IO.File.Exists(pngPath) &&
+                new System.IO.FileInfo(pngPath).Length > 5000);
+            string sectorPath = ProjectSettings.GlobalizePath("user://selftest.sectorpack");
+            ExportSectors(sectorPath);
+            string sectorDir = ProjectSettings.GlobalizePath("user://selftest_sectors");
+            Check("sector-export", System.IO.File.Exists(
+                System.IO.Path.Combine(sectorDir, "index.json")));
+            SaveSettings();
+            Check("settings-saved", System.IO.File.Exists(SettingsPath));
+            float snapBefore = _gridSnap;
+            LoadSettings();
+            Check("settings-roundtrip", _gridSnap == snapBefore);
+        }
+        catch (System.Exception ex)
+        {
+            Check("exception", false, ex.Message);
+        }
+        GD.Print($"SELFTEST DONE pass={pass} fail={fail}");
+        GetTree().Quit(fail == 0 ? 0 : 1);
+    }
+}

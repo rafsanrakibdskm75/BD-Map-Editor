@@ -1,0 +1,4 @@
+RoadArchitect meshes (ra_*.glb in asset library) and textures (textures/)
+from https://github.com/MicroGSD/RoadArchitect - MIT License.
+Copyright (c) Micro GSD. Converted FBX -> GLB, geometry unchanged.
+Full license: https://github.com/MicroGSD/RoadArchitect/blob/master/LICENSE

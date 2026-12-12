@@ -1,0 +1,4 @@
+newmtl wall
+Kd 0.9 0.75 0.55
+newmtl roof
+Kd 0.65 0.2 0.15

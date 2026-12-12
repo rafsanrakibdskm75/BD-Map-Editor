@@ -1,0 +1,6 @@
+BD Map Editor v2.0.0
+Copyright (c) 2026 Md / BD Map Studio. All rights reserved.
+
+Clean-room software. This product contains no SCS Software / Euro Truck
+Simulator 2 code, assets, or map data. Built with Godot Engine (MIT License).
+Imported models remain the property of their respective owners.

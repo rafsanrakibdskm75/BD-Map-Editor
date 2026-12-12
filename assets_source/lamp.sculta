@@ -1,0 +1,5 @@
+base = cyl(0.32, 0.5, segs=20, z0=0) | mat("base_concrete", color=(0.5, 0.5, 0.52), roughness=0.95)
+pole = cone(0.11, 0.06, 6.0, z0=0.4) | mat("pole_steel", color=(0.32, 0.35, 0.38), metallic=0.7, roughness=0.4)
+arm = tube([(0, 0, 6.35), (0.7, 0, 6.55), (1.6, 0, 6.6)], r=0.05) | mat("arm_steel", color=(0.32, 0.35, 0.38), metallic=0.7, roughness=0.4)
+head = box(0.85, 0.34, 0.14) | bevel(all, 0.04, segs=2) | move(1.85, 0, 6.55) | mat("head_dark", color=(0.16, 0.17, 0.19), metallic=0.5, roughness=0.5)
+lamp_glass = box(0.7, 0.26, 0.05) | move(1.85, 0, 6.46) | mat("lamp_glow", color=(1.0, 0.9, 0.6), emissive=(1.0, 0.85, 0.5), roughness=0.3)

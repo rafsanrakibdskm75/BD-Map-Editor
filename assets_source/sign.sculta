@@ -1,0 +1,6 @@
+post1 = cyl(0.06, 3.0, segs=14, z0=0) | move(-1.1, 0, 0) | mat("post_steel", color=(0.35, 0.38, 0.4), metallic=0.7, roughness=0.4)
+post2 = cyl(0.06, 3.0, segs=14, z0=0) | move(1.1, 0, 0) | mat("post_steel2", color=(0.35, 0.38, 0.4), metallic=0.7, roughness=0.4)
+board = box(3.0, 0.08, 1.1) | bevel(all, 0.04, segs=2) | move(0, 0, 2.9) | mat("board_green", color=(0.05, 0.42, 0.22), roughness=0.55)
+board_face = box(2.84, 0.03, 0.94) | move(0, -0.05, 2.9) | mat("board_face", color=(0.08, 0.52, 0.28), roughness=0.5)
+base1 = cyl(0.22, 0.3, segs=16, z0=0) | move(-1.1, 0, 0) | mat("base_c", color=(0.55, 0.55, 0.57), roughness=0.95)
+base2 = cyl(0.22, 0.3, segs=16, z0=0) | move(1.1, 0, 0) | mat("base_c2", color=(0.55, 0.55, 0.57), roughness=0.95)
