@@ -143,6 +143,13 @@ public partial class Main
             PlaceStarter("ra_krail", new Vector3(12, 0, 6), 90f, "RoadArchitect");
             PlaceStarter("ra_barrel", new Vector3(9, 0, 2), 0f, "RoadArchitect");
             PlaceStarter("ra_warning_sign", new Vector3(-12, 0, -4), 30f, "RoadArchitect");
+            // v2.13 RoadArchitect defaults in demo (kept light, rest in Content Browser)
+            PlaceStarter("ra_streetlight_single", new Vector3(20, 0, -7), 180f, "RoadArchitect");
+            PlaceStarter("ra_streetlight_single", new Vector3(-6, 0, 12), 0f, "RoadArchitect");
+            PlaceStarter("ra_streetlight_traffic", new Vector3(-31, 0, -27), 45f, "RoadArchitect");
+            PlaceStarter("ra_sign_stop", new Vector3(26, 0, 3), -60f, "RoadArchitect");
+            PlaceStarter("ra_railing5", new Vector3(-2, 0, -13), 90f, "RoadArchitect");
+            PlaceStarter("ra_barrel3", new Vector3(10.5f, 0, 3.5f), 20f, "RoadArchitect");
             if (_placedAssets.Count == 0 && demo != null)
                 PlaceAsset(demo, new Vector3(24, 0, 20), 20f, 1f);
             RefreshAssetList();

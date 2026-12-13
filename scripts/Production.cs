@@ -9,7 +9,7 @@ using System.Text.Json;
 // recovery, help/about, logging, new map.
 public partial class Main
 {
-    public const string AppVersion = "2.12.0";
+    public const string AppVersion = "2.13.0";
     bool _dirty;
     string _currentMapPath = "";
     double _autosaveSeconds = 60;

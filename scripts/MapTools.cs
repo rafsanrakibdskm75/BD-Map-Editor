@@ -287,9 +287,20 @@ public partial class Main
                 $"patch={_patchControls.Count} bridge={_bridgeControls.Count}");
             Check("bridge-wizard", _bridgeWizard != null && BridgeTypes.Length == 4
                 && RailingTypes.Length == 5 && DividerTypes.Length == 6, "types ok");
-            Check("updater", _updatePanel != null && IsNewer("v2.13.0", "2.12.0")
-                && !IsNewer("v2.12.0", "2.12.0") && !IsNewer("v2.11.0", "2.12.0"), UpdateRepo);
-            Check("production-version", AppVersion == "2.12.0", AppVersion);
+            Check("updater", _updatePanel != null && IsNewer("v2.14.0", "2.13.0")
+                && !IsNewer("v2.13.0", "2.13.0") && !IsNewer("v2.12.0", "2.13.0"), UpdateRepo);
+            Check("ra-default-models", _assetDefs.Count >= 30
+                && _assetDefs.Count(d => d.Name.StartsWith("ra_")) >= 30,
+                $"library={_assetDefs.Count} ra={_assetDefs.Count(d => d.Name.StartsWith("ra_"))}");
+            _roads[0].Surface = "Brick";
+            string surfJson = Snapshot();
+            Restore(surfJson);
+            Check("road-surface-roundtrip", surfJson.Contains("\"Surface\": \"Brick\"")
+                && _roads[0].Surface == "Brick" && RoadSurfaces.Length == 6,
+                _roads[0].Surface);
+            _roads[0].Surface = "Asphalt";
+            RebuildRoads();
+            Check("production-version", AppVersion == "2.13.0", AppVersion);
             foreach (var (ext, fn) in new (string, System.Action<string>)[]
                 { ("unitypack", ExportUnityPack), ("unrealpack", ExportUnrealPack), ("godotpack", ExportGodotPack) })
             {

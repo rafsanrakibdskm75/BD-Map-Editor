@@ -34,6 +34,41 @@ public partial class Main : Node3D
         Shader = GD.Load<Shader>("res://shaders/vegetation_wind.gdshader")
     };
 
+    // Road surface textures (RoadArchitect diffuse, MIT - see THIRD-PARTY.txt).
+    // Ribbon UVs: u 0-1 across width, v = distance/10 along length, so the
+    // texture tiles every 10 m; Uv1Scale.x repeats across wide roads.
+    public static readonly string[] RoadSurfaces =
+        { "Asphalt", "Asphalt HD", "Concrete", "Brick", "Cobblestone", "Dirt" };
+    static readonly System.Collections.Generic.Dictionary<string, Texture2D> _surfaceTex = new();
+    static Material RoadSurfaceMat(RoadData road)
+    {
+        string file = road.Surface switch
+        {
+            "Asphalt HD" => "GSDRoad1_Diffuse.png",
+            "Concrete" => "GSDConcrete1_Diffuse.png",
+            "Brick" => "GSDBrickRoad_Diffuse.png",
+            "Cobblestone" => "GSDCobblestoneRoad_Diffuse.png",
+            "Dirt" => "GSDDirtRoad_Diffuse.png",
+            _ => null
+        };
+        if (file == null) // Asphalt = procedural noise shader
+            return NoiseMat(new Color(0.11f,0.11f,0.13f), new Color(0.22f,0.22f,0.25f), 0.9f, 0.5f);
+        if (!_surfaceTex.TryGetValue(file, out var tex))
+        {
+            tex = GD.Load<Texture2D>("res://textures/" + file);
+            _surfaceTex[file] = tex;
+        }
+        if (tex == null)
+            return NoiseMat(new Color(0.11f,0.11f,0.13f), new Color(0.22f,0.22f,0.25f), 0.9f, 0.5f);
+        return new StandardMaterial3D
+        {
+            AlbedoTexture = tex, AlbedoColor = new Color(0.92f, 0.92f, 0.92f), Roughness = 0.95f,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+            Uv1Scale = new Vector3(Mathf.Max(1f, road.Width / 8f), 1f, 1f),
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled
+        };
+    }
+
     public class RoadData
     {
         public string Name = "Road_01";
@@ -56,6 +91,7 @@ public partial class Main : Node3D
         public float SideSpacing = 25f, SideOffset = 3f, SideScale = 1f, SideRotation = 0f;
         public string SideMode = "Both"; // Both/Left/Right
         public bool SideFaceRoad = true, SideJitter = false;
+        public string Surface = "Asphalt"; // Asphalt/Asphalt HD/Concrete/Brick/Cobblestone/Dirt
         public string Flags = ""; // NoCollision,NoAI,Secret,LeftHand,ShowOnMap,Tunnel
         public float ViewDistance = 800f;
     }
@@ -317,7 +353,7 @@ public partial class Main : Node3D
             new Vector3(8, 0, -2), new Vector3(34, 0, 10), new Vector3(55, 0, 26)
         });
         _roads.Add(road);
-        var bridge = new RoadData { Name = "Bridge_01", Width = 7f, Bridge = true, BridgeHeight = 6f, BridgeType = "Arch", RailingType = "Steel Tube", TerrainSize = 0, VegetationDensity = 0 };
+        var bridge = new RoadData { Name = "Bridge_01", Width = 7f, Bridge = true, BridgeHeight = 6f, BridgeType = "Arch", RailingType = "Steel Tube", TerrainSize = 0, VegetationDensity = 0, Surface = "Concrete" };
         bridge.Nodes.AddRange(new[]
         {
             new Vector3(-24, 0, -52), new Vector3(-18, 3.5f, -28),
@@ -367,7 +403,7 @@ public partial class Main : Node3D
             if (i > 0)
             {
                 int a = (i - 1) * 2;
-                idx.AddRange(new[] { a, a + 1, a + 2, a + 1, a + 3, a + 2 });
+                idx.AddRange(new[] { a, a + 2, a + 1, a + 1, a + 2, a + 3 }); // winding up (lit texture)
             }
         }
         var arrays = new Godot.Collections.Array();
@@ -394,7 +430,7 @@ public partial class Main : Node3D
             var pts = SampleSpline(road.Nodes);
             if (pts.Count >= 2)
             {
-                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, road.Width, 0.05f), MaterialOverride = asphalt });
+                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, road.Width, 0.05f), MaterialOverride = RoadSurfaceMat(road) });
                 holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, 0.18f, 0.07f, -(road.Width / 2f - 0.35f)), MaterialOverride = marking });
                 holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, 0.18f, 0.07f, road.Width / 2f - 0.35f), MaterialOverride = marking });
                 holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, 0.16f, 0.07f), MaterialOverride = centerLine });
@@ -591,7 +627,7 @@ public partial class Main : Node3D
     }
 
     SpinBox _terrainSizeSpin, _sidewalkSpin, _vegSpin;
-    OptionButton _profileOpt, _terrainMatOpt;
+    OptionButton _profileOpt, _terrainMatOpt, _surfaceOpt;
     RoadData _roadClipboard, _roadDefault;
     CheckBox _railingCheck;
 
@@ -617,6 +653,18 @@ public partial class Main : Node3D
         left.AddChild(_terrainMatOpt);
         _railingCheck = new CheckBox { Text = "Railing", ButtonPressed = true, Position = new Vector2(140, 448) };
         left.AddChild(_railingCheck);
+        MakeLabel("Surface:", new Vector2(10, 486), left);
+        _surfaceOpt = new OptionButton { Position = new Vector2(90, 482), Size = new Vector2(132, 30) };
+        foreach (var sf in RoadSurfaces) _surfaceOpt.AddItem(sf);
+        _surfaceOpt.ItemSelected += i =>
+        {
+            if (_currentRoad == null) { SetStatus("No road - create one first."); return; }
+            PushUndo();
+            _currentRoad.Surface = RoadSurfaces[i];
+            RebuildRoads();
+            SetStatus($"Road surface: {_currentRoad.Surface} ({_currentRoad.Name})");
+        };
+        left.AddChild(_surfaceOpt);
         MakeButton("Apply to Road", new Vector2(10, 450), left, () =>
         {
             if (_currentRoad == null) { SetStatus("No road - create one first."); return; }
@@ -627,6 +675,7 @@ public partial class Main : Node3D
             _currentRoad.SidewalkWidth = (float)_sidewalkSpin.Value;
             _currentRoad.VegetationDensity = (float)_vegSpin.Value;
             _currentRoad.Railing = _railingCheck.ButtonPressed;
+            _currentRoad.Surface = _surfaceOpt.GetItemText(_surfaceOpt.Selected);
             RebuildRoads();
             SetStatus($"Road sides applied: terrain {_currentRoad.TerrainSize}m {_currentRoad.TerrainProfile}, veg {_currentRoad.VegetationDensity}%");
         });
@@ -659,7 +708,7 @@ public partial class Main : Node3D
         VegetationDensity = r.VegetationDensity, Railing = r.Railing,
         SideObjectName = r.SideObjectName, SideSpacing = r.SideSpacing, SideOffset = r.SideOffset,
         SideScale = r.SideScale, SideRotation = r.SideRotation, SideMode = r.SideMode,
-        SideFaceRoad = r.SideFaceRoad, SideJitter = r.SideJitter
+        SideFaceRoad = r.SideFaceRoad, SideJitter = r.SideJitter, Surface = r.Surface
     };
 
     static void CopyRoadSettings(RoadData from, RoadData to)
@@ -669,7 +718,7 @@ public partial class Main : Node3D
         to.VegetationDensity = from.VegetationDensity; to.Railing = from.Railing;
         to.SideObjectName = from.SideObjectName; to.SideSpacing = from.SideSpacing; to.SideOffset = from.SideOffset;
         to.SideScale = from.SideScale; to.SideRotation = from.SideRotation; to.SideMode = from.SideMode;
-        to.SideFaceRoad = from.SideFaceRoad; to.SideJitter = from.SideJitter;
+        to.SideFaceRoad = from.SideFaceRoad; to.SideJitter = from.SideJitter; to.Surface = from.Surface;
     }
 
 
@@ -1788,6 +1837,7 @@ public partial class Main : Node3D
         public bool Bridge { get; set; }
         public float BridgeHeight { get; set; } = 6f;
         public string BridgeType { get; set; } public string RailingType { get; set; } public string DividerType { get; set; }
+        public string Surface { get; set; } = "Asphalt";
     }
     public class PatchDto
     {
@@ -1866,7 +1916,7 @@ public partial class Main : Node3D
             });
         }
         foreach (var r in _roads)
-            dto.Roads.Add(new RoadDto { Name = r.Name, Width = r.Width, Nodes = r.Nodes.Select(V).ToList(), TerrainSize = r.TerrainSize, TerrainProfile = r.TerrainProfile, TerrainMaterial = r.TerrainMaterial, SidewalkWidth = r.SidewalkWidth, VegetationDensity = r.VegetationDensity, Railing = r.Railing, Bridge = r.Bridge, BridgeHeight = r.BridgeHeight, BridgeType = r.BridgeType, RailingType = r.RailingType, DividerType = r.DividerType, SideObjectName = r.SideObjectName, SideSpacing = r.SideSpacing, SideOffset = r.SideOffset, SideScale = r.SideScale, SideRotation = r.SideRotation, SideMode = r.SideMode, SideFaceRoad = r.SideFaceRoad, SideJitter = r.SideJitter, Flags = r.Flags, ViewDistance = r.ViewDistance });
+            dto.Roads.Add(new RoadDto { Name = r.Name, Width = r.Width, Nodes = r.Nodes.Select(V).ToList(), TerrainSize = r.TerrainSize, TerrainProfile = r.TerrainProfile, TerrainMaterial = r.TerrainMaterial, SidewalkWidth = r.SidewalkWidth, VegetationDensity = r.VegetationDensity, Railing = r.Railing, Bridge = r.Bridge, BridgeHeight = r.BridgeHeight, BridgeType = r.BridgeType, RailingType = r.RailingType, DividerType = r.DividerType, Surface = r.Surface, SideObjectName = r.SideObjectName, SideSpacing = r.SideSpacing, SideOffset = r.SideOffset, SideScale = r.SideScale, SideRotation = r.SideRotation, SideMode = r.SideMode, SideFaceRoad = r.SideFaceRoad, SideJitter = r.SideJitter, Flags = r.Flags, ViewDistance = r.ViewDistance });
         foreach (var pa in _patches)
             dto.Patches.Add(new PatchDto { Name = pa.Name, Center = V(pa.Center), SizeX = pa.SizeX, SizeZ = pa.SizeZ,
                 RotationY = pa.RotationY, Heights = pa.Heights, MaterialName = pa.MaterialName, VegetationDensity = pa.VegetationDensity, Tessellation = pa.Tessellation, NoisePower = pa.NoisePower });
@@ -1905,7 +1955,7 @@ public partial class Main : Node3D
         }
         _roads.Clear();
         foreach (var d in dto.Roads)
-            _roads.Add(new RoadData { Name = d.Name, Width = d.Width, Nodes = d.Nodes.Select(V).ToList(), TerrainSize = d.TerrainSize, TerrainProfile = d.TerrainProfile ?? "Plain", SidewalkWidth = d.SidewalkWidth, VegetationDensity = d.VegetationDensity, Railing = d.Railing, Bridge = d.Bridge, BridgeHeight = d.BridgeHeight, BridgeType = d.BridgeType ?? "Beam", RailingType = d.RailingType ?? "W-Beam", DividerType = d.DividerType ?? "None", SideObjectName = d.SideObjectName ?? "", SideSpacing = d.SideSpacing == 0 ? 25 : d.SideSpacing, SideOffset = d.SideOffset, SideScale = d.SideScale == 0 ? 1 : d.SideScale, SideRotation = d.SideRotation, SideMode = d.SideMode ?? "Both", SideFaceRoad = d.SideFaceRoad, SideJitter = d.SideJitter, Flags = d.Flags ?? "", ViewDistance = d.ViewDistance == 0 ? 800 : d.ViewDistance });
+            _roads.Add(new RoadData { Name = d.Name, Width = d.Width, Nodes = d.Nodes.Select(V).ToList(), TerrainSize = d.TerrainSize, TerrainProfile = d.TerrainProfile ?? "Plain", SidewalkWidth = d.SidewalkWidth, VegetationDensity = d.VegetationDensity, Railing = d.Railing, Bridge = d.Bridge, BridgeHeight = d.BridgeHeight, BridgeType = d.BridgeType ?? "Beam", RailingType = d.RailingType ?? "W-Beam", DividerType = d.DividerType ?? "None", Surface = d.Surface ?? "Asphalt", TerrainMaterial = d.TerrainMaterial ?? "Grass", SideObjectName = d.SideObjectName ?? "", SideSpacing = d.SideSpacing == 0 ? 25 : d.SideSpacing, SideOffset = d.SideOffset, SideScale = d.SideScale == 0 ? 1 : d.SideScale, SideRotation = d.SideRotation, SideMode = d.SideMode ?? "Both", SideFaceRoad = d.SideFaceRoad, SideJitter = d.SideJitter, Flags = d.Flags ?? "", ViewDistance = d.ViewDistance == 0 ? 800 : d.ViewDistance });
         _currentRoad = _roads.LastOrDefault();
         RebuildRoads();
         _patches.Clear();

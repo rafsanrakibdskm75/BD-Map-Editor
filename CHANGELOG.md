@@ -1,5 +1,17 @@
 # BD Map Editor - Changelog
 
+## v2.13.0 (2026-12-13) - RoadArchitect default models + road textures
+- 23 more RoadArchitect default models in Content Browser (34 ra_* total):
+  street lights (single/double/traffic), traffic light, stop sign, green
+  blinder, road reflector, railings 2/5/6/7/8/9, tunnel 2L + cap, bridge
+  pillar, suspension pillar, attenuator, barrel, warning sign, rumble
+  strip, sidewalk cap, K-rail cap (ArchBase12m skipped: broken 130m height)
+- Per-road Surface texture: Asphalt (procedural) / Asphalt HD / Concrete /
+  Brick / Cobblestone / Dirt (RoadArchitect diffuse textures, tiled along
+  road). Road mode left panel "Surface", saved in .bdmap, copy/paste/default
+  carry it. Demo bridge uses Concrete.
+- Demo map: RA street lights, traffic light, stop sign, railing, barrel
+
 ## v2.0.0 (2026-12-11) - Production
 - Standalone Windows build (BDMapEditor.exe), app icon + splash
 - New Map, Recent files, Settings (persisted), Help, About
