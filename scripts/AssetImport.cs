@@ -657,8 +657,8 @@ public partial class Main
     bool DragAssetMotion(Vector2 mouse)
     {
         if (!_dragAsset || _selectedAsset == null) return false;
-        var gp = GroundPoint(mouse, 0f);
-        _selectedAsset.Pos = new Vector3(Mathf.Snapped(gp.X, _gridSnap), 0, Mathf.Snapped(gp.Z, _gridSnap));
+        var gp = GroundPoint(mouse, _selectedAsset.Pos.Y);
+        _selectedAsset.Pos = new Vector3(Mathf.Snapped(gp.X, _gridSnap), _selectedAsset.Pos.Y, Mathf.Snapped(gp.Z, _gridSnap));
         _selectedAsset.Node.Position = _selectedAsset.Pos;
         return true;
     }
@@ -703,7 +703,7 @@ public partial class Main
             ShowModelPreview(def);
             RefreshPlacedMarkers(def);
         });
-        MakeLabel("SUGGESTIONS", new Vector2(16, 648), _assetPanel, 15);
+        MakeHeader("SUGGESTIONS", new Vector2(16, 648), _assetPanel);
         _assetSuggest = MakeLabel("-", new Vector2(16, 674), _assetPanel, 13);
         _assetSuggest.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         _assetSuggest.Size = new Vector2(608, 108);
@@ -833,7 +833,7 @@ public partial class Main
     // ---- 3D model preview: click model to add entry/exit points ----
     void BuildModelPreview()
     {
-        MakeLabel("MODEL PREVIEW", new Vector2(656, 12), _assetPanel, 16);
+        MakeHeader("MODEL PREVIEW", new Vector2(656, 12), _assetPanel);
         var container = new SubViewportContainer
         {
             Position = new Vector2(656, 44), Size = new Vector2(308, 400),

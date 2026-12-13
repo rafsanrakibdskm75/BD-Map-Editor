@@ -1,8 +1,12 @@
 using Godot;
 using System.Collections.Generic;
+using System.Linq;
 
 // Contextual properties: settings sections only show for the relevant
-// selection / item type instead of permanently.
+// selection / item type instead of permanently (Md's rule).
+// v2.15: groups are registered by builder snapshot-diff instead of fragile
+// Y-position ranges (the old ranges hid "+ Add Box" in most modes and let
+// prefab controls overflow the panel).
 public partial class Main
 {
     Panel _leftPanel, _rightPanel;
@@ -13,30 +17,27 @@ public partial class Main
     readonly List<Control> _roadSideControls = new();
     readonly List<Control> _prefabControls = new();
 
+    static HashSet<Control> SnapshotChildren(Control panel) =>
+        panel.GetChildren().OfType<Control>().ToHashSet();
+
+    static void RegisterGroup(List<Control> group, Control panel,
+        HashSet<Control> before)
+    {
+        foreach (var c in panel.GetChildren().OfType<Control>())
+            if (!before.Contains(c) && !group.Contains(c))
+                group.Add(c);
+    }
+
     void CollectPropertyGroups()
     {
-        foreach (var child in _rightPanel.GetChildren())
-        {
-            if (child is not Control c) continue;
-            float y = c.Position.Y;
-            if (y >= 70 && y < 340) _transformControls.Add(c);
-            else if (y >= 340 && y < 660) _patchControls.Add(c);
-            else if (y >= 660) _bridgeControls.Add(c);
-        }
-        foreach (var child in _leftPanel.GetChildren())
-        {
-            if (child is not Control c) continue;
-            float y = c.Position.Y;
-            if (y >= 245 && y < 545) _roadSideControls.Add(c);
-            else if (y >= 545 && y < 800) _prefabControls.Add(c);
-        }
         _propsHint = MakeLabel("", new Vector2(10, 76), _rightPanel, 13);
+        _propsHint.AddThemeColorOverride("font_color", UiMuted);
     }
 
     static void SetGroupVisible(List<Control> group, bool visible)
     {
         foreach (var c in group)
-            if (c.Visible != visible) c.Visible = visible;
+            if (IsInstanceValid(c) && c.Visible != visible) c.Visible = visible;
     }
 
     void UpdatePropertiesPanel()
@@ -61,21 +62,24 @@ public partial class Main
             _propsName.Text = _gizmoLabel;
             _propsHint.Text =
                 $"Position: {p.X:0.0}, {p.Y:0.0}, {p.Z:0.0}\n" +
-                "RGB arrow drag = move\nR = rotate   Del = delete";
+                "Drag = move   RGB arrow = axis\n" +
+                "Rotate/Scale tool drag = edit\n" +
+                "R = rotate 15°   Del = delete\n" +
+                "Esc = cancel drag / deselect";
         }
         else
         {
             _propsName.Text = "Nothing selected";
             _propsHint.Text = _itemType switch
             {
-                "Road" => "Click ground = road node\nFinished road end click\n= connect / continue",
-                "Prefab" => "Click ground = place junction\nDrag center = move",
-                "Bezier Patch" => "Click ground = place patch\nDrag yellow point = height",
+                "Road" => "Click ground = road node\nNode click = select + drag\nFinished road end click\n= connect / continue",
+                "Prefab" => "Click ground = place junction\nCenter click = select + drag",
+                "Bezier Patch" => "Click ground = place patch\nYellow point drag = height",
                 "Sign" => "Click ground = place sign",
                 "Trigger" => "Click ground = place trigger",
                 "Water" => "Click ground = place water",
-                "Model" => "Assets theke model place koro",
-                _ => "Object click korle\nproperties ekhane asbe"
+                "Model" => "Assets theke model place koro\nPlaced model click = move",
+                _ => "Point/object click korle\nselect + RGB arrow asbe,\ndrag kore move koro"
             };
         }
     }

@@ -17,7 +17,7 @@ public partial class Main
 
     void BuildRoadsideUi(Control root, Panel left)
     {
-        MakeButton("Side Objects (spline)...", new Vector2(10, 492), left, () =>
+        MakeButton("Side Objects (spline)...", new Vector2(10, 664), left, () =>
         {
             RefreshSideAssetOptions();
             _sidePanel.Visible = !_sidePanel.Visible;
@@ -26,7 +26,7 @@ public partial class Main
         _sidePanel = MakePanel(new Rect2(500, 140, 520, 560));
         _sidePanel.Visible = false;
         root.AddChild(_sidePanel);
-        MakeLabel("ROADSIDE OBJECTS - spline base", new Vector2(16, 12), _sidePanel, 16);
+        MakeHeader("ROADSIDE OBJECTS - spline base", new Vector2(16, 12), _sidePanel);
         MakeButton("Close", new Vector2(440, 10), _sidePanel, () => _sidePanel.Visible = false);
         MakeLabel("Road-er pashe model repeat hobe spline dhore.\nLamp post, sign board, gach, dokan, barrier - sob cholbe.",
             new Vector2(16, 44), _sidePanel, 13);

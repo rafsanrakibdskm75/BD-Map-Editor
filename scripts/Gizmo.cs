@@ -17,6 +17,9 @@ public partial class Main
     Vector3 _gizmoStartPos;
     float _gizmoLength = 8f;
     readonly List<Button> _quickButtons = new();
+    readonly List<StandardMaterial3D> _gizmoMats = new();
+    readonly List<Node3D> _gizmoHolders = new();
+    int _gizmoHoverAxis = -1;
     Panel _quickBar;
     OptionButton _itemOpt;
 
@@ -38,17 +41,21 @@ public partial class Main
                 ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                 NoDepthTest = true
             };
+            _gizmoMats.Add(mat);
             var holder = new Node3D { Name = "Axis" + axis };
+            _gizmoHolders.Add(holder);
             // shaft along +Y locally, rotated to axis
             holder.AddChild(new MeshInstance3D
             {
                 Mesh = new CylinderMesh { TopRadius = 0.045f, BottomRadius = 0.045f, Height = 0.78f },
-                Position = new Vector3(0, 0.39f, 0), MaterialOverride = mat
+                Position = new Vector3(0, 0.39f, 0), MaterialOverride = mat,
+                CustomAabb = new Aabb(-2, -2, -2, 4, 4, 4)
             });
             holder.AddChild(new MeshInstance3D
             {
                 Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.14f, Height = 0.26f },
-                Position = new Vector3(0, 0.9f, 0), MaterialOverride = mat
+                Position = new Vector3(0, 0.9f, 0), MaterialOverride = mat,
+                CustomAabb = new Aabb(-2, -2, -2, 4, 4, 4)
             });
             holder.Basis = axis switch
             {
@@ -76,12 +83,15 @@ public partial class Main
         _gizmoSet = set;
         _gizmoLabel = label;
         UpdateGizmo();
+        RefreshProps();
     }
 
     void DetachGizmo()
     {
         _gizmoGet = null;
         _gizmoSet = null;
+        _gizmoLabel = "";
+        _gizmoHoverAxis = -1;
         if (_gizmo != null) _gizmo.Visible = false;
     }
 
@@ -112,7 +122,7 @@ public partial class Main
         if (_gizmoGet == null || _gizmo == null || !_gizmo.Visible) return false;
         var origin = _camera.UnprojectPosition(_gizmo.Position);
         int best = -1;
-        float bestDist = 16f;
+        float bestDist = 24f; // generous arrow pick radius
         for (int axis = 0; axis < 3; axis++)
         {
             var tip = _camera.UnprojectPosition(_gizmo.Position + GizmoAxes[axis] * _gizmoLength);
@@ -127,6 +137,33 @@ public partial class Main
         SetStatus($"Gizmo {_gizmoLabel}: {"XYZ"[best]} axis drag - " +
                   (best == 0 ? "red" : best == 1 ? "green (height)" : "blue"));
         return true;
+    }
+
+    // Hover: highlight the arrow under the cursor so it reads as grabbable.
+    void GizmoHover(Vector2 mouse)
+    {
+        int best = -1;
+        if (_gizmoGet != null && _gizmo != null && _gizmo.Visible)
+        {
+            var origin = _camera.UnprojectPosition(_gizmo.Position);
+            float bestDist = 24f;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                var tip = _camera.UnprojectPosition(_gizmo.Position + GizmoAxes[axis] * _gizmoLength);
+                float d = DistToSegment(mouse, origin, tip);
+                if (d < bestDist) { bestDist = d; best = axis; }
+            }
+        }
+        if (best == _gizmoHoverAxis) return;
+        _gizmoHoverAxis = best;
+        for (int i = 0; i < _gizmoMats.Count; i++)
+        {
+            _gizmoMats[i].AlbedoColor = i == best
+                ? GizmoColors[i].Lightened(0.45f) : GizmoColors[i];
+            _gizmoHolders[i].Scale = Vector3.One * (i == best ? 1.18f : 1f);
+        }
+        if (best >= 0)
+            Input.SetDefaultCursorShape(Input.CursorShape.PointingHand);
     }
 
     bool DragGizmoMotion(Vector2 mouse)
@@ -208,23 +245,23 @@ public partial class Main
         var bar = MakePanel(new Rect2(238, 84, 48, 560));
         _quickBar = bar;
         root.AddChild(bar);
-        var tools = new (string Icon, string Tip, Action Act)[]
+        var tools = new (string Icon, string Tip, Action Act, string Tool, string Item)[]
         {
-            ("↖", "Select", () => SetItemType("Select")),
-            ("✛", "Move (gizmo)", () => { _tool = "Move"; SetStatus("Tool: Move - object click korle RGB arrow asbe"); }),
-            ("⟳", "Rotate", () => { _tool = "Rotate"; SetStatus("Tool: Rotate"); }),
-            ("⤡", "Scale", () => { _tool = "Scale"; SetStatus("Tool: Scale"); }),
-            ("═", "Road", () => SetItemType("Road")),
-            ("✚", "Prefab junction", () => SetItemType("Prefab")),
-            ("▦", "Bezier Patch", () => SetItemType("Bezier Patch")),
-            ("⚑", "Sign", () => SetItemType("Sign")),
-            ("⬒", "Trigger area", () => SetItemType("Trigger")),
-            ("≈", "Water", () => SetItemType("Water")),
+            ("↖", "Select tool", () => { SetItemType("Select"); }, "Select", "Select"),
+            ("✛", "Move tool (click point/object, drag)", () => SetTool("Move"), "Move", null),
+            ("⟳", "Rotate tool (drag left/right)", () => SetTool("Rotate"), "Rotate", null),
+            ("⤡", "Scale tool (drag up/down)", () => SetTool("Scale"), "Scale", null),
+            ("═", "Road item", () => SetItemType("Road"), null, "Road"),
+            ("✚", "Prefab junction item", () => SetItemType("Prefab"), null, "Prefab"),
+            ("▦", "Bezier Patch item", () => SetItemType("Bezier Patch"), null, "Bezier Patch"),
+            ("⚑", "Sign item", () => SetItemType("Sign"), null, "Sign"),
+            ("⬒", "Trigger area item", () => SetItemType("Trigger"), null, "Trigger"),
+            ("≈", "Water item", () => SetItemType("Water"), null, "Water"),
             ("▣", "Assets / Content Browser", () =>
             {
                 _browserPanel.Visible = !_browserPanel.Visible;
                 if (_browserPanel.Visible) RefreshAssetList();
-            }),
+            }, null, null),
             ("＋", "Add Box", () =>
             {
                 PushUndo();
@@ -232,35 +269,46 @@ public partial class Main
                     new Vector3(4, 3, 4), new Vector3(_camTarget.X, 1.5f, _camTarget.Z),
                     new Color(0.6f, 0.65f, 0.75f));
                 Select(o);
-            }),
+            }, null, null),
         };
         float y = 6;
-        foreach (var (icon, tip, act) in tools)
+        foreach (var (icon, tip, act, tool, item) in tools)
         {
             var b = new Button
             {
                 Text = icon, TooltipText = tip,
+                ToggleMode = tool != null || item != null,
                 Position = new Vector2(4, y), Size = new Vector2(40, 40)
             };
             b.AddThemeFontSizeOverride("font_size", 19);
             b.Pressed += act;
             bar.AddChild(b);
             _quickButtons.Add(b);
+            if (tool != null) _quickToolMap.Add((b, tool));
+            if (item != null) _itemButtons.Add((b, item));
             y += 46;
         }
+        RefreshToolButtons();
     }
 
     void SetItemType(string type)
     {
         _itemType = type;
+        _tool = "Select"; // placement modes use Select tool; Move/Rotate/Scale are explicit
         if (_itemOpt != null)
             for (int i = 0; i < ItemTypes.Length; i++)
                 if (ItemTypes[i] == type) _itemOpt.Selected = i;
+        RefreshToolButtons();
         RebuildRoads();
         RebuildPatches();
         RebuildPrefabs();
-        SetStatus(type == "Road"
-            ? "ROAD mode: click = node, finished road-er end node click = continue/connect, Enter = finish."
-            : "Item type: " + type);
+        SetStatus(type switch
+        {
+            "Road" => "ROAD mode: click ground = node, node click = drag, finished road end = connect, Enter = finish.",
+            "Bezier Patch" => "BEZIER PATCH mode: click ground = place patch, yellow point drag = height, center drag = move.",
+            "Prefab" => "PREFAB mode: click ground = place junction, center click = drag. Road mode-e red node = connect.",
+            "Select" => "SELECT mode: point/object click = select + RGB arrow, drag = move.",
+            _ => "Item type: " + type
+        });
     }
 }

@@ -24,6 +24,15 @@ First run-e Windows SmartScreen warning ashle: More info -> Run anyway
    GLB / OBJ+MTL (3D), top-down PNG (UI map),
    sector pack (200m sector JSON + index), ba map JSON
 
+## Move / Rotate / Scale tools (v2.15)
+Top bar ba left quick-tools theke **Move** select kore jekono point/object
+(road node, model, prefab, patch, sign, trigger, water) click koro -
+RGB arrow (red X, green Y height, blue Z) asbe. Body drag = move,
+arrow drag = oi axis-e move, Shift+drag road node = height.
+**Rotate** tool drag left/right = ghorao, **Scale** tool drag up/down =
+size (road node-e scale = road width). **Esc** = drag cancel / deselect.
+Item type grid left panel-e; active tool/item highlight hoye thake.
+
 ## Safety (0 loss)
 Autosave (Settings-e time change), crash hole next start-e Recover prompt,
 unsaved change thakle quit/new-e warning, title-e * mark, Undo Ctrl+Z.

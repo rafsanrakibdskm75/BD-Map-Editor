@@ -286,7 +286,7 @@ public partial class Main
         _bridgeWizard = MakePanel(new Rect2(500, 180, 520, 430));
         _bridgeWizard.Visible = false;
         root.AddChild(_bridgeWizard);
-        MakeLabel("BRIDGE WIZARD", new Vector2(16, 12), _bridgeWizard, 17);
+        MakeHeader("BRIDGE WIZARD", new Vector2(16, 12), _bridgeWizard);
         MakeButton("Close", new Vector2(440, 10), _bridgeWizard, () => _bridgeWizard.Visible = false);
         MakeLabel("Bridge type:", new Vector2(16, 58), _bridgeWizard);
         _bridgeTypeOpt = new OptionButton { Position = new Vector2(190, 54), Size = new Vector2(220, 32) };

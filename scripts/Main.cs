@@ -165,7 +165,7 @@ public partial class Main : Node3D
 
     readonly List<string> _undo = new(), _redo = new();
 
-    Label _status, _propsName, _roadInfo;
+    Label _status, _propsName, _roadInfo, _coordsLabel;
     readonly SpinBox[] _spinPos = new SpinBox[3], _spinRot = new SpinBox[3], _spinScale = new SpinBox[3];
     bool _updatingProps;
     FileDialog _saveDialog, _loadDialog;
@@ -212,6 +212,8 @@ public partial class Main : Node3D
                     RefreshConfigure();
                 }
             }
+            else if (arg == "--demo-move")
+                CallDeferred(nameof(DemoMoveSelect));
             else if (arg == "--demo-texture")
                 CallDeferred(nameof(ApplyDemoTexture));
             else if (arg.StartsWith("--export-test="))
@@ -220,6 +222,25 @@ public partial class Main : Node3D
         SetStatus($"BD Map Editor v{AppVersion} ready.");
         if (!OS.GetCmdlineUserArgs().Contains("--self-test"))
             GetTree().CreateTimer(3.0).Timeout += () => CheckForUpdates(false);
+    }
+
+    // Screenshot/demo: select a road node with Move tool so the RGB
+    // gizmo + contextual panels are visible.
+    void DemoMoveSelect()
+    {
+        var road = _roads.FirstOrDefault(r => r.Bridge) ?? _roads.FirstOrDefault();
+        if (road == null || road.Nodes.Count == 0) return;
+        _currentRoad = road;
+        int idx = System.Math.Min(1, road.Nodes.Count - 1);
+        SetItemType("Road");
+        SetTool("Move");
+        AttachGizmo(() => road.Nodes[idx],
+            p => { road.Nodes[idx] = p; RebuildRoads(); },
+            $"{road.Name} node {idx}");
+        _camTarget = road.Nodes[idx];
+        _camDist = 55f;
+        UpdateCamera();
+        SetStatus($"{road.Name} node {idx} selected - drag move, RGB arrow axis move, Esc cancel.");
     }
 
     // ------------------------------------------------------------ world
@@ -723,28 +744,28 @@ public partial class Main : Node3D
 
     void BuildRoadSideControls(Node left)
     {
-        MakeLabel("ROAD SIDES", new Vector2(10, 250), left, 15);
-        MakeLabel("Terrain size (m):", new Vector2(10, 282), left);
-        _terrainSizeSpin = new SpinBox { MinValue = 0, MaxValue = 200, Step = 1, Value = 18, Position = new Vector2(140, 278), Size = new Vector2(80, 26) };
+        MakeHeader("ROAD SIDES", new Vector2(10, 356), left);
+        MakeLabel("Terrain size (m):", new Vector2(10, 388), left);
+        _terrainSizeSpin = new SpinBox { MinValue = 0, MaxValue = 200, Step = 1, Value = 18, Position = new Vector2(140, 384), Size = new Vector2(80, 26) };
         left.AddChild(_terrainSizeSpin);
-        MakeLabel("Profile:", new Vector2(10, 316), left);
-        _profileOpt = new OptionButton { Position = new Vector2(140, 312), Size = new Vector2(82, 30) };
+        MakeLabel("Profile:", new Vector2(10, 422), left);
+        _profileOpt = new OptionButton { Position = new Vector2(105, 418), Size = new Vector2(117, 30) };
         foreach (var pr in new[] { "Plain", "Hill", "Down", "Embankment" }) _profileOpt.AddItem(pr);
         left.AddChild(_profileOpt);
-        MakeLabel("Sidewalk (m):", new Vector2(10, 350), left);
-        _sidewalkSpin = new SpinBox { MinValue = 0, MaxValue = 10, Step = 0.5, Value = 1.5, Position = new Vector2(140, 346), Size = new Vector2(80, 26) };
+        MakeLabel("Sidewalk (m):", new Vector2(10, 456), left);
+        _sidewalkSpin = new SpinBox { MinValue = 0, MaxValue = 10, Step = 0.5, Value = 1.5, Position = new Vector2(140, 452), Size = new Vector2(80, 26) };
         left.AddChild(_sidewalkSpin);
-        MakeLabel("Vegetation %:", new Vector2(10, 384), left);
-        _vegSpin = new SpinBox { MinValue = 0, MaxValue = 100, Step = 5, Value = 50, Position = new Vector2(140, 380), Size = new Vector2(80, 26) };
+        MakeLabel("Vegetation %:", new Vector2(10, 490), left);
+        _vegSpin = new SpinBox { MinValue = 0, MaxValue = 100, Step = 5, Value = 50, Position = new Vector2(140, 486), Size = new Vector2(80, 26) };
         left.AddChild(_vegSpin);
-        MakeLabel("Material:", new Vector2(10, 416), left);
-        _terrainMatOpt = new OptionButton { Position = new Vector2(140, 412), Size = new Vector2(82, 30) };
+        MakeLabel("Material:", new Vector2(10, 522), left);
+        _terrainMatOpt = new OptionButton { Position = new Vector2(105, 518), Size = new Vector2(117, 30) };
         foreach (var m in new[] { "Grass", "Soil", "Concrete", "Sand" }) _terrainMatOpt.AddItem(m);
         left.AddChild(_terrainMatOpt);
-        _railingCheck = new CheckBox { Text = "Railing", ButtonPressed = true, Position = new Vector2(140, 448) };
+        _railingCheck = new CheckBox { Text = "Railing", ButtonPressed = true, Position = new Vector2(140, 554) };
         left.AddChild(_railingCheck);
-        MakeLabel("Surface:", new Vector2(10, 486), left);
-        _surfaceOpt = new OptionButton { Position = new Vector2(90, 482), Size = new Vector2(132, 30) };
+        MakeLabel("Surface:", new Vector2(10, 592), left);
+        _surfaceOpt = new OptionButton { Position = new Vector2(90, 588), Size = new Vector2(132, 30) };
         foreach (var sf in RoadSurfaces) _surfaceOpt.AddItem(sf);
         _surfaceOpt.ItemSelected += i =>
         {
@@ -755,7 +776,7 @@ public partial class Main : Node3D
             SetStatus($"Road surface: {_currentRoad.Surface} ({_currentRoad.Name})");
         };
         left.AddChild(_surfaceOpt);
-        MakeButton("Apply to Road", new Vector2(10, 450), left, () =>
+        MakeButton("Apply to Road", new Vector2(10, 556), left, () =>
         {
             if (_currentRoad == null) { SetStatus("No road - create one first."); return; }
             PushUndo();
@@ -769,13 +790,13 @@ public partial class Main : Node3D
             RebuildRoads();
             SetStatus($"Road sides applied: terrain {_currentRoad.TerrainSize}m {_currentRoad.TerrainProfile}, veg {_currentRoad.VegetationDensity}%");
         });
-        MakeButton("Copy", new Vector2(10, 522), left, () =>
+        MakeButton("Copy", new Vector2(10, 628), left, () =>
         {
             if (_currentRoad == null) return;
             _roadClipboard = CloneRoadSettings(_currentRoad);
             SetStatus("Road properties copied.");
         });
-        MakeButton("Paste", new Vector2(75, 522), left, () =>
+        MakeButton("Paste", new Vector2(75, 628), left, () =>
         {
             if (_currentRoad == null || _roadClipboard == null) { SetStatus("Age Copy koro."); return; }
             PushUndo();
@@ -783,7 +804,7 @@ public partial class Main : Node3D
             RebuildRoads();
             SetStatus("Road properties pasted to " + _currentRoad.Name);
         });
-        MakeButton("Set Default", new Vector2(140, 522), left, () =>
+        MakeButton("Set Default", new Vector2(140, 628), left, () =>
         {
             if (_currentRoad == null) return;
             _roadDefault = CloneRoadSettings(_currentRoad);
@@ -952,24 +973,24 @@ public partial class Main : Node3D
 
     void BuildPatchControls(Node right)
     {
-        MakeLabel("BEZIER PATCH", new Vector2(10, 345), right, 15);
-        MakeLabel("Size X (m):", new Vector2(10, 378), right);
-        _patchSizeX = new SpinBox { MinValue = 5, MaxValue = 300, Step = 1, Value = 40, Position = new Vector2(150, 374), Size = new Vector2(90, 26) };
+        MakeHeader("BEZIER PATCH", new Vector2(10, 312), right);
+        MakeLabel("Size X (m):", new Vector2(10, 345), right);
+        _patchSizeX = new SpinBox { MinValue = 5, MaxValue = 300, Step = 1, Value = 40, Position = new Vector2(150, 341), Size = new Vector2(90, 26) };
         right.AddChild(_patchSizeX);
-        MakeLabel("Size Z (m):", new Vector2(10, 412), right);
-        _patchSizeZ = new SpinBox { MinValue = 5, MaxValue = 300, Step = 1, Value = 30, Position = new Vector2(150, 408), Size = new Vector2(90, 26) };
+        MakeLabel("Size Z (m):", new Vector2(10, 379), right);
+        _patchSizeZ = new SpinBox { MinValue = 5, MaxValue = 300, Step = 1, Value = 30, Position = new Vector2(150, 375), Size = new Vector2(90, 26) };
         right.AddChild(_patchSizeZ);
-        MakeLabel("Rotation Y:", new Vector2(10, 446), right);
-        _patchRot = new SpinBox { MinValue = -180, MaxValue = 180, Step = 5, Value = 0, Position = new Vector2(150, 442), Size = new Vector2(90, 26) };
+        MakeLabel("Rotation Y:", new Vector2(10, 413), right);
+        _patchRot = new SpinBox { MinValue = -180, MaxValue = 180, Step = 5, Value = 0, Position = new Vector2(150, 409), Size = new Vector2(90, 26) };
         right.AddChild(_patchRot);
-        MakeLabel("Vegetation %:", new Vector2(10, 480), right);
-        _patchVeg = new SpinBox { MinValue = 0, MaxValue = 100, Step = 5, Value = 40, Position = new Vector2(150, 476), Size = new Vector2(90, 26) };
+        MakeLabel("Vegetation %:", new Vector2(10, 447), right);
+        _patchVeg = new SpinBox { MinValue = 0, MaxValue = 100, Step = 5, Value = 40, Position = new Vector2(150, 443), Size = new Vector2(90, 26) };
         right.AddChild(_patchVeg);
-        MakeLabel("Material:", new Vector2(10, 514), right);
-        _patchMat = new OptionButton { Position = new Vector2(150, 510), Size = new Vector2(100, 30) };
+        MakeLabel("Material:", new Vector2(10, 481), right);
+        _patchMat = new OptionButton { Position = new Vector2(150, 477), Size = new Vector2(100, 30) };
         foreach (var m in new[] { "Grass", "Soil", "Concrete", "Sand" }) _patchMat.AddItem(m);
         right.AddChild(_patchMat);
-        MakeButton("Apply to Patch", new Vector2(10, 552), right, () =>
+        MakeButton("Apply to Patch", new Vector2(10, 519), right, () =>
         {
             if (_currentPatch == null) { SetStatus("No patch - place one first."); return; }
             PushUndo();
@@ -983,18 +1004,18 @@ public partial class Main : Node3D
             RebuildPatches();
             SetStatus($"Patch applied: {_currentPatch.SizeX}x{_currentPatch.SizeZ}m {_currentPatch.MaterialName}");
         });
-        MakeButton("Reset Heights", new Vector2(140, 552), right, () =>
+        MakeButton("Reset Heights", new Vector2(140, 519), right, () =>
         {
             if (_currentPatch == null) return;
             PushUndo();
             _currentPatch.Heights = new float[9];
             RebuildPatches();
         });
-        MakeLabel("Tessellation:", new Vector2(10, 596), right);
-        _patchTess = new SpinBox { MinValue = 2, MaxValue = 80, Step = 1, Value = 20, Position = new Vector2(150, 592), Size = new Vector2(90, 26) };
+        MakeLabel("Tessellation:", new Vector2(10, 563), right);
+        _patchTess = new SpinBox { MinValue = 2, MaxValue = 80, Step = 1, Value = 20, Position = new Vector2(150, 559), Size = new Vector2(90, 26) };
         right.AddChild(_patchTess);
-        MakeLabel("Noise power:", new Vector2(10, 630), right);
-        _patchNoise = new SpinBox { MinValue = 0, MaxValue = 5, Step = 0.1, Value = 0, Position = new Vector2(150, 626), Size = new Vector2(90, 26) };
+        MakeLabel("Noise power:", new Vector2(10, 597), right);
+        _patchNoise = new SpinBox { MinValue = 0, MaxValue = 5, Step = 0.1, Value = 0, Position = new Vector2(150, 593), Size = new Vector2(90, 26) };
         right.AddChild(_patchNoise);
     }
 
@@ -1105,21 +1126,21 @@ public partial class Main : Node3D
 
     void BuildPrefabControls(Node left)
     {
-        MakeLabel("PREFAB", new Vector2(10, 552), left, 15);
-        MakeLabel("Type:", new Vector2(10, 582), left);
-        _prefabTypeOpt = new OptionButton { Position = new Vector2(80, 578), Size = new Vector2(130, 30) };
+        MakeHeader("PREFAB", new Vector2(10, 356), left);
+        MakeLabel("Type:", new Vector2(10, 386), left);
+        _prefabTypeOpt = new OptionButton { Position = new Vector2(80, 382), Size = new Vector2(130, 30) };
         foreach (var t in new[] { "Cross", "T", "Y", "Roundabout" }) _prefabTypeOpt.AddItem(t);
         left.AddChild(_prefabTypeOpt);
-        MakeLabel("Arm (m):", new Vector2(10, 618), left);
-        _prefabArmSpin = new SpinBox { MinValue = 8, MaxValue = 80, Step = 1, Value = 22, Position = new Vector2(120, 614), Size = new Vector2(90, 26) };
+        MakeLabel("Arm (m):", new Vector2(10, 422), left);
+        _prefabArmSpin = new SpinBox { MinValue = 8, MaxValue = 80, Step = 1, Value = 22, Position = new Vector2(120, 418), Size = new Vector2(90, 26) };
         left.AddChild(_prefabArmSpin);
-        MakeLabel("Width (m):", new Vector2(10, 650), left);
-        _prefabWidthSpin = new SpinBox { MinValue = 3, MaxValue = 25, Step = 0.5, Value = 7, Position = new Vector2(120, 646), Size = new Vector2(90, 26) };
+        MakeLabel("Width (m):", new Vector2(10, 454), left);
+        _prefabWidthSpin = new SpinBox { MinValue = 3, MaxValue = 25, Step = 0.5, Value = 7, Position = new Vector2(120, 450), Size = new Vector2(90, 26) };
         left.AddChild(_prefabWidthSpin);
-        MakeLabel("Rotation:", new Vector2(10, 682), left);
-        _prefabRotSpin = new SpinBox { MinValue = -180, MaxValue = 180, Step = 5, Value = 0, Position = new Vector2(120, 678), Size = new Vector2(90, 26) };
+        MakeLabel("Rotation:", new Vector2(10, 486), left);
+        _prefabRotSpin = new SpinBox { MinValue = -180, MaxValue = 180, Step = 5, Value = 0, Position = new Vector2(120, 482), Size = new Vector2(90, 26) };
         left.AddChild(_prefabRotSpin);
-        MakeButton("Apply to Prefab", new Vector2(10, 714), left, () =>
+        MakeButton("Apply to Prefab", new Vector2(10, 518), left, () =>
         {
             if (_currentPrefab == null) { SetStatus("No prefab - place one first."); return; }
             PushUndo();
@@ -1130,7 +1151,7 @@ public partial class Main : Node3D
             RebuildPrefabs();
             SetStatus($"Prefab applied: {_currentPrefab.Type}");
         });
-        var semCheck = new CheckBox { Text = "Semaphores (traffic lights)", Position = new Vector2(10, 744) };
+        var semCheck = new CheckBox { Text = "Semaphores (traffic lights)", Position = new Vector2(10, 548) };
         left.AddChild(semCheck);
         semCheck.Toggled += on =>
         {
@@ -1140,12 +1161,12 @@ public partial class Main : Node3D
             RebuildPrefabs();
             SetStatus(on ? "Traffic lights on" : "Traffic lights off");
         };
-        MakeLabel("Node terrain: node", new Vector2(10, 772), left, 13);
-        var nodeIdxSpin = new SpinBox { MinValue = 0, MaxValue = 3, Step = 1, Value = 0, Position = new Vector2(125, 768), Size = new Vector2(52, 24) };
+        MakeLabel("Node terrain: node", new Vector2(10, 576), left, 13);
+        var nodeIdxSpin = new SpinBox { MinValue = 0, MaxValue = 3, Step = 1, Value = 0, Position = new Vector2(125, 572), Size = new Vector2(52, 24) };
         left.AddChild(nodeIdxSpin);
-        var nodeSizeSpin = new SpinBox { MinValue = 0, MaxValue = 60, Step = 1, Value = 10, Position = new Vector2(182, 768), Size = new Vector2(52, 24) };
+        var nodeSizeSpin = new SpinBox { MinValue = 0, MaxValue = 60, Step = 1, Value = 10, Position = new Vector2(182, 572), Size = new Vector2(52, 24) };
         left.AddChild(nodeSizeSpin);
-        MakeButton("Apply Node Terrain", new Vector2(10, 798), left, () =>
+        MakeButton("Apply Node Terrain", new Vector2(10, 602), left, () =>
         {
             if (_currentPrefab == null) return;
             PushUndo();
@@ -1262,11 +1283,11 @@ public partial class Main : Node3D
 
     void BuildBridgeControls(Node right)
     {
-        MakeLabel("BRIDGE", new Vector2(10, 668), right, 15);
-        MakeLabel("Height (m):", new Vector2(10, 700), right);
-        _bridgeHeightSpin = new SpinBox { MinValue = 2, MaxValue = 30, Step = 0.5, Value = 6, Position = new Vector2(150, 696), Size = new Vector2(90, 26) };
+        MakeHeader("BRIDGE", new Vector2(10, 312), right);
+        MakeLabel("Height (m):", new Vector2(10, 344), right);
+        _bridgeHeightSpin = new SpinBox { MinValue = 2, MaxValue = 30, Step = 0.5, Value = 6, Position = new Vector2(150, 340), Size = new Vector2(90, 26) };
         right.AddChild(_bridgeHeightSpin);
-        MakeButton("Apply Bridge to Road", new Vector2(10, 734), right, () =>
+        MakeButton("Apply Bridge to Road", new Vector2(10, 378), right, () =>
         {
             if (_currentRoad == null || _currentRoad.Nodes.Count < 2) { SetStatus("Select/draw a road first."); return; }
             PushUndo();
@@ -1286,8 +1307,8 @@ public partial class Main : Node3D
             RebuildRoads();
             SetStatus($"Bridge applied to {_currentRoad.Name}: height {h}m, terrain 0, pillars + railing.");
         });
-        MakeButton("Bridge Wizard...", new Vector2(150, 734), right, () => _bridgeWizard.Visible = !_bridgeWizard.Visible);
-        MakeButton("Remove Bridge", new Vector2(10, 768), right, () =>
+        MakeButton("Bridge Wizard...", new Vector2(10, 412), right, () => _bridgeWizard.Visible = !_bridgeWizard.Visible);
+        MakeButton("Remove Bridge", new Vector2(145, 412), right, () =>
         {
             if (_currentRoad == null) return;
             PushUndo();
@@ -1304,10 +1325,14 @@ public partial class Main : Node3D
     // ------------------------------------------------------------ UI
     Panel MakePanel(Rect2 rect)
     {
-        var p = new Panel { Position = rect.Position, Size = rect.Size };
-        var sb = new StyleBoxFlat { BgColor = new Color(0.13f, 0.15f, 0.19f, 0.97f), BorderColor = new Color(0.3f, 0.34f, 0.42f) };
-        sb.SetBorderWidthAll(1);
-        p.AddThemeStyleboxOverride("panel", sb);
+        // MouseFilter.Stop explicit: panels eat clicks (intended), the
+        // viewport between panels must stay clickable (root is Ignore).
+        var p = new Panel
+        {
+            Position = rect.Position, Size = rect.Size,
+            MouseFilter = Control.MouseFilterEnum.Stop
+        };
+        p.AddThemeStyleboxOverride("panel", UiBox(UiPanel, UiBorder, 8, 0, 0));
         return p;
     }
 
@@ -1319,9 +1344,10 @@ public partial class Main : Node3D
         return l;
     }
 
-    Button MakeButton(string text, Vector2 pos, Node parent, Action action)
+    Button MakeButton(string text, Vector2 pos, Node parent, Action action,
+        string tooltip = null)
     {
-        var b = new Button { Text = text, Position = pos };
+        var b = new Button { Text = text, Position = pos, TooltipText = tooltip ?? text };
         b.Pressed += action;
         parent.AddChild(b);
         return b;
@@ -1333,6 +1359,8 @@ public partial class Main : Node3D
         AddChild(layer);
         var root = new Control { MouseFilter = Control.MouseFilterEnum.Ignore };
         root.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        _uiTheme = BuildUiTheme();
+        root.Theme = _uiTheme;
         layer.AddChild(root);
 
         var top = MakePanel(new Rect2(0, 0, 1600, 74));
@@ -1340,53 +1368,70 @@ public partial class Main : Node3D
         float x = 8;
         BuildTopMenus(top); // File/Edit/Selection/View/Map/Window (TopMenus.cs)
         x = 500;
-        MakeButton("Save Map", new Vector2(560, 4), top, () => _saveDialog.PopupCentered(new Vector2I(800, 500)));
-        MakeButton("Load Map", new Vector2(660, 4), top, () => _loadDialog.PopupCentered(new Vector2I(800, 500)));
-        MakeButton("Undo", new Vector2(760, 4), top, Undo);
-        MakeButton("Redo", new Vector2(830, 4), top, Redo);
-        MakeButton("Duplicate", new Vector2(900, 4), top, DuplicateSelected);
-        MakeButton("Delete", new Vector2(1005, 4), top, DeleteSelected);
+        MakeButton("💾 Save", new Vector2(560, 4), top, () => _saveDialog.PopupCentered(new Vector2I(800, 500)), "Save Map (Ctrl+S)");
+        MakeButton("📂 Load", new Vector2(645, 4), top, () => _loadDialog.PopupCentered(new Vector2I(800, 500)), "Load Map (.bdmap)");
+        MakeButton("↩ Undo", new Vector2(730, 4), top, Undo, "Undo (Ctrl+Z)");
+        MakeButton("↪ Redo", new Vector2(815, 4), top, Redo, "Redo (Ctrl+Y)");
+        MakeButton("⧉ Duplicate", new Vector2(900, 4), top, DuplicateSelected, "Duplicate selected (Ctrl+D)");
+        MakeButton("🗑 Delete", new Vector2(1015, 4), top, DeleteSelected, "Delete selected (Del)");
 
         MakeLabel("Item type:", new Vector2(8, 42), top);
         var itemOpt = new OptionButton { Position = new Vector2(80, 38) };
         _itemOpt = itemOpt;
         foreach (var t in ItemTypes) itemOpt.AddItem(t);
-        itemOpt.ItemSelected += i =>
-        {
-            _itemType = ItemTypes[i];
-            RebuildRoads();
-            RebuildPatches();
-            RebuildPrefabs();
-            SetStatus(_itemType == "Road"
-                ? "ROAD mode: click ground = add node, drag red node = edit curve, Enter = finish."
-                : _itemType == "Bezier Patch" ? "BEZIER PATCH mode: click ground = place patch, drag yellow point up/down = height, drag center = move."
-                : _itemType == "Prefab" ? "PREFAB mode: click ground = place junction, drag center = move. Road mode click red node = connect road."
-                : "Item type: " + _itemType);
-        };
+        itemOpt.ItemSelected += i => SetItemType(ItemTypes[i]);
         top.AddChild(itemOpt);
 
         x = 270;
         foreach (var t in Tools)
         {
             string tool = t;
-            MakeButton(tool, new Vector2(x, 38), top, () => { _tool = tool; SetStatus("Tool: " + _tool); });
-            x += 78;
+            string icon = tool switch
+            { "Select" => "↖", "Move" => "✛", "Rotate" => "⟳", _ => "⤡" };
+            var tb = MakeButton($"{icon} {tool}", new Vector2(x, 38), top,
+                () => SetTool(tool), $"Tool: {tool}");
+            tb.ToggleMode = true;
+            _toolButtons[tool] = tb;
+            x += 86;
         }
-        MakeLabel("Grid snap:", new Vector2(600, 42), top);
-        var gs = new SpinBox { MinValue = 0.1, MaxValue = 25, Step = 0.1, Value = _gridSnap, Position = new Vector2(680, 38) };
+        MakeLabel("Grid snap:", new Vector2(625, 42), top);
+        var gs = new SpinBox { MinValue = 0.1, MaxValue = 25, Step = 0.1, Value = _gridSnap, Position = new Vector2(705, 38) };
         gs.ValueChanged += v => _gridSnap = (float)v;
         top.AddChild(gs);
-        MakeLabel("Rotation snap:", new Vector2(790, 42), top);
-        var rs = new SpinBox { MinValue = 1, MaxValue = 90, Step = 1, Value = _rotationSnap, Position = new Vector2(900, 38) };
+        MakeLabel("Rotation snap:", new Vector2(815, 42), top);
+        var rs = new SpinBox { MinValue = 1, MaxValue = 90, Step = 1, Value = _rotationSnap, Position = new Vector2(925, 38) };
         rs.ValueChanged += v => _rotationSnap = (float)v;
         top.AddChild(rs);
 
         var left = MakePanel(new Rect2(0, 74, 230, 792));
         _leftPanel = left;
         root.AddChild(left);
-        MakeLabel("ROAD TOOL", new Vector2(10, 8), left, 15);
-        MakeLabel("Preset:", new Vector2(10, 40), left);
-        _presetOpt = new OptionButton { Position = new Vector2(70, 36) };
+        // Item-type grid (icon + label, active highlighted) - v2.15 UI
+        MakeHeader("ITEM TYPE", new Vector2(10, 6), left);
+        var itemIcons = new[]
+        {
+            ("Select", "↖ Select"), ("Road", "═ Road"), ("Prefab", "✚ Prefab"),
+            ("Bezier Patch", "▦ Patch"), ("Terrain", "⛰ Terrain"), ("Model", "▣ Model"),
+            ("Sign", "⚑ Sign"), ("Trigger", "⬒ Trigger"), ("Water", "≈ Water")
+        };
+        for (int i = 0; i < itemIcons.Length; i++)
+        {
+            var (itemName, itemLabel) = itemIcons[i];
+            var ib = new Button
+            {
+                Text = itemLabel, ToggleMode = true,
+                TooltipText = "Item type: " + itemName,
+                Position = new Vector2(8 + (i % 3) * 73, 30 + (i / 3) * 36),
+                Size = new Vector2(70, 32)
+            };
+            ib.AddThemeFontSizeOverride("font_size", 12);
+            ib.Pressed += () => SetItemType(itemName);
+            left.AddChild(ib);
+            _itemButtons.Add((ib, itemName));
+        }
+        MakeHeader("ROAD TOOL", new Vector2(10, 142), left);
+        MakeLabel("Preset:", new Vector2(10, 172), left);
+        _presetOpt = new OptionButton { Position = new Vector2(70, 168), Size = new Vector2(150, 30) };
         foreach (var p in RoadPresets) _presetOpt.AddItem(p.Name);
         _presetOpt.Selected = 3;
         _presetOpt.ItemSelected += i =>
@@ -1400,9 +1445,9 @@ public partial class Main : Node3D
             }
         };
         left.AddChild(_presetOpt);
-        MakeButton("+ New Road", new Vector2(10, 78), left, NewRoad);
-        MakeButton("Finish Road", new Vector2(115, 78), left, FinishRoad);
-        MakeButton("Delete Last Node", new Vector2(10, 116), left, () =>
+        MakeButton("+ New Road", new Vector2(10, 206), left, NewRoad, "Start a new road");
+        MakeButton("Finish Road", new Vector2(115, 206), left, FinishRoad, "Finish current road (Enter)");
+        MakeButton("Delete Node", new Vector2(10, 242), left, () =>
         {
             if (_currentRoad != null && _currentRoad.Nodes.Count > 0)
             {
@@ -1411,10 +1456,15 @@ public partial class Main : Node3D
                 RebuildRoads();
             }
         });
-        _roadInfo = MakeLabel("", new Vector2(10, 156), left);
+        _roadInfo = MakeLabel("", new Vector2(10, 276), left, 12);
+        var beforeRoadSide = SnapshotChildren(left);
         BuildRoadSideControls(left);
+        BuildRoadsideUi(root, left);
+        RegisterGroup(_roadSideControls, left, beforeRoadSide);
+        var beforePrefab = SnapshotChildren(left);
         BuildPrefabControls(left);
-        MakeButton("+ Add Box", new Vector2(130, 714), left, () =>
+        RegisterGroup(_prefabControls, left, beforePrefab);
+        MakeButton("+ Add Box", new Vector2(135, 242), left, () =>
         {
             PushUndo();
             var o = MakeBox($"Box_{_objectsRoot.GetChildCount() + 1:00}", new Vector3(4, 3, 4),
@@ -1426,26 +1476,34 @@ public partial class Main : Node3D
         var right = MakePanel(new Rect2(1330, 74, 270, 792));
         _rightPanel = right;
         root.AddChild(right);
-        MakeLabel("PROPERTIES", new Vector2(10, 8), right, 15);
+        MakeHeader("PROPERTIES", new Vector2(10, 8), right);
         _propsName = MakeLabel("Nothing selected", new Vector2(10, 38), right);
+        var beforeTransform = SnapshotChildren(right);
         MakeSpinRow(right, "Position", 76, _spinPos);
         MakeSpinRow(right, "Rotation", 150, _spinRot);
         MakeSpinRow(right, "Scale", 224, _spinScale);
-        MakeLabel("Road properties: preset (left) + drag red nodes.", new Vector2(10, 300), right);
+        RegisterGroup(_transformControls, right, beforeTransform);
+        var beforePatch = SnapshotChildren(right);
         BuildPatchControls(right);
+        RegisterGroup(_patchControls, right, beforePatch);
+        var beforeBridge = SnapshotChildren(right);
         BuildBridgeControls(right);
+        RegisterGroup(_bridgeControls, right, beforeBridge);
 
         var bottom = MakePanel(new Rect2(0, 866, 1600, 34));
         root.AddChild(bottom);
         _status = MakeLabel("", new Vector2(10, 7), bottom, 13);
+        _status.Size = new Vector2(560, 20);
+        _status.ClipText = true;
+        _coordsLabel = MakeLabel("", new Vector2(580, 7), bottom, 12);
+        _coordsLabel.AddThemeColorOverride("font_color", UiAccent);
         var shortcuts = MakeLabel(
-            "WASD/QE Fly  |  RMB Orbit  |  MMB Pan  |  Wheel Zoom  |  R Rotate  |  Del Delete  |  Enter Finish Road  |  Ctrl+S Save  |  Ctrl+Z/Y Undo/Redo  |  Ctrl+D Duplicate  |  Shift+Click Road snap/insert",
-            new Vector2(545, 9), bottom, 11);
-        shortcuts.AddThemeColorOverride("font_color", new Color(0.65f, 0.72f, 0.82f));
+            "WASD/QE Fly | RMB Orbit | MMB Pan | Wheel Zoom | R Rotate | Del Delete | Enter Finish | Ctrl+S/Z/Y/D | Esc Cancel",
+            new Vector2(940, 9), bottom, 11);
+        shortcuts.AddThemeColorOverride("font_color", UiMuted);
 
         BuildAssetUi(root, top);
         BuildMapToolsUi(root, top);
-        BuildRoadsideUi(root, left);
         InitSigns(root);
         InitTriggers(root);
         InitWater(root);
@@ -1463,6 +1521,8 @@ public partial class Main : Node3D
         BuildUpdater(root);
         CollectPropertyGroups();
         BuildTextureUi(root);
+        ApplyThemeToWindows(this);
+        RefreshToolButtons();
         UpdateRoadInfo();
     }
 
@@ -1508,12 +1568,13 @@ public partial class Main : Node3D
         UpdateSectorLabel();
         TickAutosave(delta);
         var move = Vector3.Zero;
-        if (Input.IsKeyPressed(Key.W)) move -= _camera.GlobalTransform.Basis.Z;
-        if (Input.IsKeyPressed(Key.S)) move += _camera.GlobalTransform.Basis.Z;
-        if (Input.IsKeyPressed(Key.A)) move -= _camera.GlobalTransform.Basis.X;
-        if (Input.IsKeyPressed(Key.D)) move += _camera.GlobalTransform.Basis.X;
-        if (Input.IsKeyPressed(Key.E)) move += Vector3.Up;
-        if (Input.IsKeyPressed(Key.Q)) move -= Vector3.Up;
+        bool typing = GetViewport().GuiGetFocusOwner() is LineEdit or TextEdit;
+        if (!typing && Input.IsKeyPressed(Key.W)) move -= _camera.GlobalTransform.Basis.Z;
+        if (!typing && Input.IsKeyPressed(Key.S)) move += _camera.GlobalTransform.Basis.Z;
+        if (!typing && Input.IsKeyPressed(Key.A)) move -= _camera.GlobalTransform.Basis.X;
+        if (!typing && Input.IsKeyPressed(Key.D)) move += _camera.GlobalTransform.Basis.X;
+        if (!typing && Input.IsKeyPressed(Key.E)) move += Vector3.Up;
+        if (!typing && Input.IsKeyPressed(Key.Q)) move -= Vector3.Up;
         if (move != Vector3.Zero)
         {
             _camTarget += move.Normalized() * (float)delta * _camDist * 0.7f;
@@ -1541,10 +1602,7 @@ public partial class Main : Node3D
                 case MouseButton.Middle: _panning = mb.Pressed; break;
                 case MouseButton.Left:
                     if (mb.Pressed) OnLeftPress(mb.Position);
-                    else
-                    {
-                        if (_dragging || _dragNodeIndex >= 0 || _dragPatchPoint >= 0 || _dragPatchCenter) { _dragging = false; _dragNodeIndex = -1; _dragPatchPoint = -1; _dragPatchCenter = false; _dragPrefab = false; _dragAsset = false; _dragSign = false; _dragTrigger = false; _dragWater = false; _gizmoAxis = -1; RefreshProps(); }
-                    }
+                    else EndDrag();
                     break;
             }
         }
@@ -1562,6 +1620,7 @@ public partial class Main : Node3D
                     + _camera.GlobalTransform.Basis.Y * mm.Relative.Y) * _camDist * 0.0016f;
                 UpdateCamera();
             }
+            else if (ToolDragMotion(mm.Position)) { }
             else if (DragGizmoMotion(mm.Position)) { }
             else if (DragWaterMotion(mm.Position)) { }
             else if (DragTriggerMotion(mm.Position)) { }
@@ -1606,12 +1665,17 @@ public partial class Main : Node3D
                 }
             }
             else if (_dragging && _selected != null) DragSelected(mm.Position);
+            if (!AnyDragActive) GizmoHover(mm.Position);
             UpdateHover(mm.Position);
             UpdateStatusCoords(mm.Position);
         }
         else if (@event is InputEventKey k && k.Pressed && !k.Echo)
         {
-            if (k.Keycode == Key.Enter || k.Keycode == Key.KpEnter) FinishRoad();
+            if (k.Keycode == Key.Escape)
+            {
+                if (!CancelDrag()) DeselectAll();
+            }
+            else if (k.Keycode == Key.Enter || k.Keycode == Key.KpEnter) FinishRoad();
             else if (k.Keycode == Key.R && _selectedWater != null)
             {
                 PushUndo();
@@ -1679,16 +1743,51 @@ public partial class Main : Node3D
     void OnLeftPress(Vector2 mouse)
     {
         if (TryGizmoPress(mouse)) return;
+        // v2.15 move-tool fix: Move/Rotate/Scale pick ANY editable
+        // point/object whatever the item type is; empty ground does NOT
+        // fall through to placement (that made clicks add road nodes /
+        // place items instead of moving, and finished-road nodes could
+        // never be selected at all).
+        if (_tool is "Move" or "Rotate" or "Scale")
+        {
+            if (TryPickEditable(mouse)) return;
+            Pick(mouse);
+            if (_selected != null)
+            {
+                _dragging = true;
+                _dragStartMouse = mouse;
+                _dragStartTransform = _selected.GlobalTransform;
+                _dragPlaneY = _selected.GlobalPosition.Y;
+                _toolDragRestore = () => { if (IsInstanceValid(_selected)) _selected.GlobalTransform = _dragStartTransform; };
+                PushUndo();
+                SetStatus($"{_selected.Name} selected - drag {_tool.ToLowerInvariant()}, RGB arrow axis move, Esc cancel.");
+            }
+            else SetStatus($"Tool {_tool}: point/object-er upor click koro (road node, model, prefab...).");
+            return;
+        }
+        // Select tool in Select/Model mode: same unified picking.
+        if (_itemType is "Select" or "Model")
+        {
+            if (TryPickEditable(mouse)) return;
+            Pick(mouse);
+            if (_selected != null)
+            {
+                _dragging = true;
+                _dragStartMouse = mouse;
+                _dragStartTransform = _selected.GlobalTransform;
+                _dragPlaneY = _selected.GlobalPosition.Y;
+                _toolDragRestore = () => { if (IsInstanceValid(_selected)) _selected.GlobalTransform = _dragStartTransform; };
+                PushUndo();
+            }
+            else { DetachGizmo(); ClearSelections(); }
+            return;
+        }
         if (TryWaterPress(mouse)) return;
         if (TryTriggerPress(mouse)) return;
         if (TrySignPress(mouse)) return;
-        if ((_itemType == "Select" || _itemType == "Model") && TryAssetPress(mouse)) return;
         if (_itemType == "Prefab")
         {
-            if (_currentPrefab != null && ScreenDist(_currentPrefab.Center + Vector3.Up * 0.8f, mouse) < 40f)
-            {
-                PushUndo(); _dragPrefab = true; return;
-            }
+            if (TryPickEditable(mouse, "prefab")) return;
             PushUndo();
             var gp = GroundPoint(mouse, 0f);
             _currentPrefab = new PrefabData
@@ -1709,28 +1808,7 @@ public partial class Main : Node3D
         }
         if (_itemType == "Bezier Patch")
         {
-            // drag control point? (nearest within PointPickPx, any zoom)
-            PatchData nearPatch = null; int nearIdx = -1; float nearD = PointPickPx;
-            foreach (var patch in _patches)
-                for (int i = 0; i < 9; i++)
-                {
-                    float d = ScreenDist(PatchPointWorld(patch, i) + Vector3.Up * 0.3f, mouse);
-                    if (d < nearD) { nearD = d; nearPatch = patch; nearIdx = i; }
-                }
-            if (nearPatch != null)
-            {
-                PushUndo();
-                _currentPatch = nearPatch; _dragPatchPoint = nearIdx;
-                _dragPatchStartHeight = nearPatch.Heights[nearIdx]; _dragPatchStartMouse = mouse;
-                SetStatus($"Dragging {nearPatch.Name} point {nearIdx} height {nearPatch.Heights[nearIdx]:0.0}m (mouse up/down)");
-                RebuildPatches();
-                return;
-            }
-            // drag center of current patch?
-            if (_currentPatch != null && ScreenDist(_currentPatch.Center + Vector3.Up, mouse) < 40f)
-            {
-                PushUndo(); _dragPatchCenter = true; return;
-            }
+            if (TryPickEditable(mouse, "patch")) return;
             PushUndo();
             var gp = GroundPoint(mouse, 0f);
             _currentPatch = new PatchData
@@ -1749,41 +1827,32 @@ public partial class Main : Node3D
         {
             bool shift = Input.IsKeyPressed(Key.Shift);
             if (TryRoadConnectPress(mouse, shift)) return;
-            // drag existing node if clicked near one
-            // Shift+click node = insert new node after it; Shift+drag node = height
-            if (_currentRoad != null)
+            // Node of ANY road: select + drag (finished roads too).
+            // Shift+click node = insert new node after it.
+            if (shift)
             {
-                int nearNode = -1; float nearNodeD = PointPickPx;
-                for (int i = 0; i < _currentRoad.Nodes.Count; i++)
-                {
-                    float d = ScreenDist(_currentRoad.Nodes[i] + Vector3.Up * 0.4f, mouse);
-                    if (d < nearNodeD) { nearNodeD = d; nearNode = i; }
-                }
-                for (int i = nearNode; i >= 0; i = -1)
-                {
-                    if (true)
+                RoadData nearRoad = null; int nearNode = -1; float nearD = PointPickPx;
+                foreach (var r in _roads)
+                    for (int i = 0; i < r.Nodes.Count; i++)
                     {
-                        PushUndo();
-                        if (shift)
-                        {
-                            var cur = _currentRoad.Nodes[i];
-                            var next = i + 1 < _currentRoad.Nodes.Count ? _currentRoad.Nodes[i + 1] : cur + Vector3.Forward * 10f;
-                            _currentRoad.Nodes.Insert(i + 1, (cur + next) / 2f);
-                            _dragNodeIndex = i + 1;
-                            RebuildRoads();
-                            SetStatus($"Shift: new node inserted after node {i} - drag kore boshao, Shift+drag = height.");
-                            return;
-                        }
-                        _dragNodeIndex = i;
-                        var roadRef = _currentRoad; int nodeRef = i;
-                        AttachGizmo(() => roadRef.Nodes[nodeRef],
-                            p => { roadRef.Nodes[nodeRef] = p; RebuildRoads(); },
-                            $"{roadRef.Name} node {nodeRef}");
-                        SetStatus($"Dragging {_currentRoad.Name} node {i} (Shift+drag = height up/down)");
-                        return;
+                        float d = ScreenDist(r.Nodes[i] + Vector3.Up * 0.4f, mouse);
+                        if (d < nearD) { nearD = d; nearRoad = r; nearNode = i; }
                     }
+                if (nearRoad != null)
+                {
+                    PushUndo();
+                    _currentRoad = nearRoad;
+                    var cur = nearRoad.Nodes[nearNode];
+                    var next = nearNode + 1 < nearRoad.Nodes.Count
+                        ? nearRoad.Nodes[nearNode + 1] : cur + Vector3.Forward * 10f;
+                    nearRoad.Nodes.Insert(nearNode + 1, (cur + next) / 2f);
+                    _dragNodeIndex = nearNode + 1;
+                    RebuildRoads();
+                    SetStatus($"Shift: new node inserted after {nearRoad.Name} node {nearNode} - drag kore boshao, Shift+drag = height.");
+                    return;
                 }
             }
+            else if (TryPickEditable(mouse, "road")) return;
             if (_currentRoad == null) NewRoad();
             PushUndo();
             var p = GroundPoint(mouse, 0f);
@@ -1844,7 +1913,8 @@ public partial class Main : Node3D
         if (t <= 0) return;
         var p = from + dir * t;
         var sector = new Vector2I(Mathf.FloorToInt(p.X / 200f), Mathf.FloorToInt(p.Z / 200f));
-        SetStatus($"X {p.X:0.0}  Z {p.Z:0.0}   Sector {sector}   Selected: {(_selected?.Name ?? "-")}   Tool: {_tool}   Item: {_itemType}   Roads: {_roads.Count}   Objects: {_objectsRoot.GetChildCount()}");
+        if (_coordsLabel != null)
+            _coordsLabel.Text = $"X {p.X:0.0}  Z {p.Z:0.0}  Sector [{sector.X},{sector.Y}]  {_tool}/{_itemType}";
     }
 
     void Pick(Vector2 mouse)
@@ -1890,8 +1960,11 @@ public partial class Main : Node3D
     {
         _selected = obj;
         if (obj != null)
+        {
+            _selectedAsset = null; _selectedSign = null;
+            _selectedTrigger = null; _selectedWater = null;
             AttachGizmo(() => obj.GlobalPosition, p => obj.GlobalPosition = p, obj.Name);
-        else if (_gizmoLabel != "" && _selectedAsset == null) DetachGizmo();
+        }
         _selectionBox.Visible = obj != null;
         RefreshProps();
     }
@@ -2085,24 +2158,33 @@ public partial class Main : Node3D
     {
         var dto = JsonSerializer.Deserialize<MapDto>(json);
         if (dto == null) return;
+        dto.Objects ??= new(); dto.Roads ??= new(); dto.Patches ??= new();
+        dto.Prefabs ??= new(); dto.AssetDefs ??= new(); dto.PlacedAssets ??= new();
+        dto.Signs ??= new(); dto.Triggers ??= new(); dto.Waters ??= new();
+        DetachGizmo();
+        _selectedAsset = null; _selectedSign = null;
+        _selectedTrigger = null; _selectedWater = null;
         foreach (var c in _objectsRoot.GetChildren()) { _objectsRoot.RemoveChild(c); c.QueueFree(); }
         Select(null);
         foreach (var d in dto.Objects)
         {
-            var o = MakeBox(d.Name, V(d.BoxSize), V(d.Pos), new Color(d.Color[0], d.Color[1], d.Color[2]), d.ItemType);
+            var col = d.Color != null && d.Color.Length >= 3
+                ? new Color(d.Color[0], d.Color[1], d.Color[2])
+                : new Color(0.6f, 0.65f, 0.75f);
+            var o = MakeBox(d.Name ?? "Box", V(d.BoxSize), V(d.Pos), col, d.ItemType ?? "Model");
             o.GlobalRotationDegrees = V(d.Rot);
             o.Scale = V(d.Scale);
         }
         _roads.Clear();
         foreach (var d in dto.Roads)
-            _roads.Add(new RoadData { Name = d.Name, Width = d.Width, Nodes = d.Nodes.Select(V).ToList(), TerrainSize = d.TerrainSize, TerrainProfile = d.TerrainProfile ?? "Plain", SidewalkWidth = d.SidewalkWidth, VegetationDensity = d.VegetationDensity, Railing = d.Railing, Bridge = d.Bridge, BridgeHeight = d.BridgeHeight, BridgeType = d.BridgeType ?? "Beam", RailingType = d.RailingType ?? "W-Beam", DividerType = d.DividerType ?? "None", Surface = d.Surface ?? "Asphalt", CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale, TerrainTexture = d.TerrainTexture ?? "", TerrainTintHex = d.TerrainTint ?? "", TerrainTexScale = d.TerrainTexScale == 0 ? 1 : d.TerrainTexScale, TerrainMaterial = d.TerrainMaterial ?? "Grass", SideObjectName = d.SideObjectName ?? "", SideSpacing = d.SideSpacing == 0 ? 25 : d.SideSpacing, SideOffset = d.SideOffset, SideScale = d.SideScale == 0 ? 1 : d.SideScale, SideRotation = d.SideRotation, SideMode = d.SideMode ?? "Both", SideFaceRoad = d.SideFaceRoad, SideJitter = d.SideJitter, Flags = d.Flags ?? "", ViewDistance = d.ViewDistance == 0 ? 800 : d.ViewDistance });
+            _roads.Add(new RoadData { Name = d.Name, Width = d.Width, Nodes = (d.Nodes ?? new()).Select(V).ToList(), TerrainSize = d.TerrainSize, TerrainProfile = d.TerrainProfile ?? "Plain", SidewalkWidth = d.SidewalkWidth, VegetationDensity = d.VegetationDensity, Railing = d.Railing, Bridge = d.Bridge, BridgeHeight = d.BridgeHeight, BridgeType = d.BridgeType ?? "Beam", RailingType = d.RailingType ?? "W-Beam", DividerType = d.DividerType ?? "None", Surface = d.Surface ?? "Asphalt", CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale, TerrainTexture = d.TerrainTexture ?? "", TerrainTintHex = d.TerrainTint ?? "", TerrainTexScale = d.TerrainTexScale == 0 ? 1 : d.TerrainTexScale, TerrainMaterial = d.TerrainMaterial ?? "Grass", SideObjectName = d.SideObjectName ?? "", SideSpacing = d.SideSpacing == 0 ? 25 : d.SideSpacing, SideOffset = d.SideOffset, SideScale = d.SideScale == 0 ? 1 : d.SideScale, SideRotation = d.SideRotation, SideMode = d.SideMode ?? "Both", SideFaceRoad = d.SideFaceRoad, SideJitter = d.SideJitter, Flags = d.Flags ?? "", ViewDistance = d.ViewDistance == 0 ? 800 : d.ViewDistance });
         _currentRoad = _roads.LastOrDefault();
         RebuildRoads();
         _patches.Clear();
         if (dto.Patches != null)
             foreach (var d in dto.Patches)
                 _patches.Add(new PatchData { Name = d.Name, Center = V(d.Center), SizeX = d.SizeX, SizeZ = d.SizeZ,
-                    RotationY = d.RotationY, Heights = d.Heights ?? new float[9],
+                    RotationY = d.RotationY, Heights = d.Heights != null && d.Heights.Length == 9 ? d.Heights : new float[9],
                     MaterialName = d.MaterialName ?? "Grass", VegetationDensity = d.VegetationDensity, Tessellation = d.Tessellation == 0 ? 20 : d.Tessellation, NoisePower = d.NoisePower, CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale });
         _currentPatch = _patches.LastOrDefault();
         RebuildPatches();
@@ -2110,7 +2192,7 @@ public partial class Main : Node3D
         if (dto.Prefabs != null)
             foreach (var d in dto.Prefabs)
                 _prefabs.Add(new PrefabData { Name = d.Name, Type = d.Type ?? "Cross", Center = V(d.Center),
-                    RotationY = d.RotationY, ArmLength = d.ArmLength, RoadWidth = d.RoadWidth, Semaphores = d.Semaphores, NodeTerrainSize = d.NodeTerrainSize ?? new float[] { 10, 10, 10, 10 }, Surface = d.Surface ?? "Asphalt", CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale });
+                    RotationY = d.RotationY, ArmLength = d.ArmLength, RoadWidth = d.RoadWidth, Semaphores = d.Semaphores, NodeTerrainSize = d.NodeTerrainSize != null && d.NodeTerrainSize.Length == 4 ? d.NodeTerrainSize : new float[] { 10, 10, 10, 10 }, Surface = d.Surface ?? "Asphalt", CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale });
         _currentPrefab = _prefabs.LastOrDefault();
         RebuildPrefabs();
         if (dto.AssetDefs != null && dto.AssetDefs.Count > 0)

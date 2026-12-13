@@ -1,5 +1,35 @@
 # BD Map Editor - Changelog
 
+## v2.15.0 (2026-12-13) - Move tool fix, complete debugging, UI overhaul
+- MOVE TOOL FIX (reported: "click dis but move tool kaj kora na"): picking
+  was split by item type, so with Select item + Move tool clicking a road
+  node (especially a finished road) selected nothing - no RGB arrows, drag
+  did nothing. Now Move/Rotate/Scale pick ANY editable point/object
+  (road node of any road, prefab, patch point/center, placed model, sign,
+  trigger, water, box) whatever the item type: click = select + gizmo
+  arrows, drag body = move on ground plane (height preserved), drag arrow
+  = axis move, Shift+drag road node = height, Esc = cancel drag (restores
+  position), Esc again = deselect. Empty-ground click in Move/Rotate/Scale
+  no longer adds road nodes / places items by accident.
+- Rotate tool: drag left/right rotates model/sign/trigger/water/prefab/
+  patch/box. Scale tool: drag up/down scales them (road node = road width,
+  trigger = area size). R still rotates 15 degrees.
+- Debugging pass fixes: drag release now always clears every drag flag
+  (gizmo/asset-only drags could stay stuck); asset/sign/trigger drags no
+  longer drop objects to Y=0; status messages no longer overwritten by
+  mouse coordinates (coords moved to status-bar center); WASD fly no
+  longer triggers while typing in a text field; "+ Add Box" no longer
+  hidden by contextual panels; prefab controls no longer overflow the
+  left panel; old/minimal .bdmap JSON loads null-safely (missing lists,
+  short heights/colors); gizmo arrows have bigger pick radius, hover
+  highlight and cannot be frustum-culled.
+- UI A-to-Z: one dark theme (rounded panels, teal accent, hover/pressed/
+  focus states) for top bar, menus, side panels, quick tools, Content
+  Browser, texture/bridge/configure panels and all dialogs; item-type
+  icon grid in the left panel; active tool + item type highlighted
+  everywhere; icon toolbar buttons with tooltips; section headers;
+  status bar = message left, coords/sector center, shortcuts right.
+
 ## v2.14.0 (2026-12-13) - Changeable textures everywhere + updater messages
 - TEXTURE panel (contextual, right side): change texture / tint color /
   texture scale (repeat) for placed model, library model default (Configure

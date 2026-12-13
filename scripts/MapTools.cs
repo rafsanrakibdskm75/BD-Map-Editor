@@ -287,21 +287,21 @@ public partial class Main
                 $"patch={_patchControls.Count} bridge={_bridgeControls.Count}");
             Check("bridge-wizard", _bridgeWizard != null && BridgeTypes.Length == 4
                 && RailingTypes.Length == 5 && DividerTypes.Length == 6, "types ok");
-            Check("updater", _updatePanel != null && IsNewer("v2.15.0", "2.14.0")
-                && !IsNewer("v2.14.0", "2.14.0") && !IsNewer("v2.13.1", "2.14.0"), UpdateRepo);
+            Check("updater", _updatePanel != null && IsNewer("v2.16.0", "2.15.0")
+                && !IsNewer("v2.15.0", "2.15.0") && !IsNewer("v2.14.0", "2.15.0"), UpdateRepo);
             // v2.14: updater release-list parsing fixtures
             bool parseEmpty = TryParseReleases("[]", out _, out _, out _, out int relEmpty);
             bool parseZip = TryParseReleases(
-                "[{\"tag_name\":\"v2.15.0\",\"draft\":false,\"body\":\"notes\",\"assets\":[{\"name\":\"BDMapEditor-Windows-v2.15.0.zip\",\"browser_download_url\":\"https://example.com/x.zip\"}]}]",
+                "[{\"tag_name\":\"v2.16.0\",\"draft\":false,\"body\":\"notes\",\"assets\":[{\"name\":\"BDMapEditor-Windows-v2.16.0.zip\",\"browser_download_url\":\"https://example.com/x.zip\"}]}]",
                 out string relVer, out _, out string relZip, out int relCount);
             bool parseNoZip = TryParseReleases(
-                "[{\"tag_name\":\"v2.15.0\",\"draft\":false,\"assets\":[]}]",
+                "[{\"tag_name\":\"v2.16.0\",\"draft\":false,\"assets\":[]}]",
                 out _, out _, out string noZip, out int noZipCount);
             bool parseDraft = TryParseReleases(
                 "[{\"tag_name\":\"v9.9.9\",\"draft\":true,\"assets\":[{\"name\":\"x.zip\",\"browser_download_url\":\"u\"}]}]",
                 out _, out _, out _, out int draftCount);
             Check("updater-parse", parseEmpty && relEmpty == 0
-                && parseZip && relVer == "v2.15.0" && relZip.EndsWith("x.zip") && relCount == 1
+                && parseZip && relVer == "v2.16.0" && relZip.EndsWith("x.zip") && relCount == 1
                 && parseNoZip && noZip == "" && noZipCount == 1
                 && parseDraft && draftCount == 0,
                 $"empty={relEmpty} zip={relVer} draft={draftCount}");
@@ -378,7 +378,75 @@ public partial class Main
                 texPacked = z.Entries.Any(e =>
                     e.FullName == "assets/textures_user/GSDBrickRoad_Diffuse.png");
             Check("texture-bdmap-pack", texPacked);
-            Check("production-version", AppVersion == "2.14.0", AppVersion);
+            // v2.15 move-tool regression: click a finished-road node with
+            // Select item + Move tool (Md's exact report), gizmo must
+            // attach and dragging must move the node.
+            string moveSnap = Snapshot();
+            SetItemType("Select");
+            SetTool("Move");
+            var moveRoad = _roads[0];
+            int moveIdx = System.Math.Min(1, moveRoad.Nodes.Count - 1);
+            var nodeBefore = moveRoad.Nodes[moveIdx];
+            var nodeClick = _camera.UnprojectPosition(nodeBefore + Vector3.Up * 0.4f);
+            DetachGizmo();
+            OnLeftPress(nodeClick);
+            bool nodePicked = _gizmo.Visible && _gizmoLabel.Contains("node") && _toolDragging;
+            ToolDragMotion(nodeClick + new Vector2(70, -25));
+            bool nodeMoved = moveRoad.Nodes[moveIdx].DistanceTo(nodeBefore) > 0.5f;
+            EndDrag();
+            Check("move-tool-road-node", nodePicked && nodeMoved && !AnyDragActive,
+                $"label={_gizmoLabel} before={nodeBefore} after={moveRoad.Nodes[moveIdx]}");
+            // gizmo-axis drag on a placed asset
+            var moveAsset = _placedAssets[0];
+            var assetClick = _camera.UnprojectPosition(moveAsset.Pos + Vector3.Up * 2f);
+            OnLeftPress(assetClick);
+            EndDrag();
+            UpdateGizmo();
+            var axOrigin = _camera.UnprojectPosition(_gizmo.Position);
+            var axTip = _camera.UnprojectPosition(_gizmo.Position + Vector3.Right * _gizmoLength);
+            float assetXBefore = moveAsset.Pos.X;
+            bool axisPress = TryGizmoPress((axOrigin + axTip) / 2f);
+            DragGizmoMotion((axOrigin + axTip) / 2f + (axTip - axOrigin) * 0.6f);
+            bool axisMoved = System.Math.Abs(moveAsset.Pos.X - assetXBefore) > 0.1f;
+            EndDrag();
+            Check("move-tool-gizmo-axis", axisPress && axisMoved && _gizmoAxis == -1,
+                $"x {assetXBefore:0.0}->{moveAsset.Pos.X:0.0}");
+            // body drag + Esc cancel restores
+            var escBefore = moveAsset.Pos;
+            var escClick = _camera.UnprojectPosition(moveAsset.Pos + Vector3.Up * 2f) + new Vector2(0, 45);
+            OnLeftPress(escClick);
+            ToolDragMotion(escClick + new Vector2(80, 0));
+            bool escMoved = moveAsset.Pos.DistanceTo(escBefore) > 0.5f;
+            bool escCancelled = CancelDrag();
+            Check("move-tool-esc-cancel", escMoved && escCancelled
+                && moveAsset.Pos.DistanceTo(escBefore) < 0.01f && !AnyDragActive,
+                $"pos={moveAsset.Pos}");
+            // rotate + scale tools on placed asset
+            SetTool("Rotate");
+            float rotBefore = moveAsset.RotY;
+            var rotClick = _camera.UnprojectPosition(moveAsset.Pos + Vector3.Up * 2f) + new Vector2(0, 45);
+            OnLeftPress(rotClick);
+            ToolDragMotion(rotClick + new Vector2(60, 0));
+            EndDrag();
+            SetTool("Scale");
+            float scaleBefore = moveAsset.Scale;
+            var scaleClick = _camera.UnprojectPosition(moveAsset.Pos + Vector3.Up * 2f) + new Vector2(0, 45);
+            OnLeftPress(scaleClick);
+            ToolDragMotion(scaleClick + new Vector2(0, -80));
+            EndDrag();
+            Check("rotate-scale-tools",
+                System.Math.Abs(moveAsset.RotY - rotBefore) > 1f
+                && moveAsset.Scale > scaleBefore,
+                $"rot {rotBefore:0}->{moveAsset.RotY:0} scale {scaleBefore:0.00}->{moveAsset.Scale:0.00}");
+            // UI theme + active tool/item highlight state
+            SetTool("Move");
+            Check("ui-theme-active-tool", _uiTheme != null
+                && _toolButtons.TryGetValue("Move", out var moveBtn) && moveBtn.ButtonPressed
+                && _itemButtons.Count >= 9,
+                $"tools={_toolButtons.Count} items={_itemButtons.Count}");
+            Restore(moveSnap);
+            DetachGizmo();
+            Check("production-version", AppVersion == "2.15.0", AppVersion);
             foreach (var (ext, fn) in new (string, System.Action<string>)[]
                 { ("unitypack", ExportUnityPack), ("unrealpack", ExportUnrealPack), ("godotpack", ExportGodotPack) })
             {

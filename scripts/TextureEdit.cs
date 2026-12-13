@@ -324,7 +324,7 @@ public partial class Main
         _texPanel = MakePanel(new Rect2(1000, 84, 320, 512));
         _texPanel.Visible = false;
         root.AddChild(_texPanel);
-        MakeLabel("TEXTURE", new Vector2(16, 12), _texPanel, 16);
+        MakeHeader("TEXTURE", new Vector2(16, 12), _texPanel);
         MakeButton("X", new Vector2(282, 8), _texPanel, () =>
         {
             _texClosedKey = _texContextKey;

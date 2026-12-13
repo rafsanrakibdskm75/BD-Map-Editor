@@ -39,7 +39,7 @@ public partial class Main
         _waterPanel = MakePanel(new Rect2(620, 240, 400, 340));
         _waterPanel.Visible = false;
         root.AddChild(_waterPanel);
-        MakeLabel("WATER", new Vector2(16, 12), _waterPanel, 15);
+        MakeHeader("WATER", new Vector2(16, 12), _waterPanel);
         MakeLabel("Preset:", new Vector2(16, 52), _waterPanel);
         _waterPresetOpt = new OptionButton { Position = new Vector2(110, 48), Size = new Vector2(160, 30) };
         foreach (var t in new[] { "Pond", "River", "Lake", "Sea" }) _waterPresetOpt.AddItem(t);

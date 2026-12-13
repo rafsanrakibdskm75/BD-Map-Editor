@@ -31,7 +31,7 @@ public partial class Main
         _triggerPanel = MakePanel(new Rect2(620, 260, 380, 300));
         _triggerPanel.Visible = false;
         root.AddChild(_triggerPanel);
-        MakeLabel("TRIGGER AREA", new Vector2(16, 12), _triggerPanel, 15);
+        MakeHeader("TRIGGER AREA", new Vector2(16, 12), _triggerPanel);
         MakeLabel("Name:", new Vector2(16, 52), _triggerPanel);
         _triggerNameEdit = new LineEdit { Position = new Vector2(90, 48), Size = new Vector2(260, 32) };
         _triggerPanel.AddChild(_triggerNameEdit);
@@ -134,8 +134,8 @@ public partial class Main
     bool DragTriggerMotion(Vector2 mouse)
     {
         if (!_dragTrigger || _selectedTrigger == null) return false;
-        var gp = GroundPoint(mouse, 0f);
-        _selectedTrigger.Pos = new Vector3(Mathf.Snapped(gp.X, _gridSnap), 0, Mathf.Snapped(gp.Z, _gridSnap));
+        var gp = GroundPoint(mouse, _selectedTrigger.Pos.Y);
+        _selectedTrigger.Pos = new Vector3(Mathf.Snapped(gp.X, _gridSnap), _selectedTrigger.Pos.Y, Mathf.Snapped(gp.Z, _gridSnap));
         _selectedTrigger.Node.Position = _selectedTrigger.Pos;
         return true;
     }

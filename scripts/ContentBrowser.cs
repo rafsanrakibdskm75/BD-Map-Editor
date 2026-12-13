@@ -26,9 +26,7 @@ public partial class Main
     void BuildContentBrowser(Control root)
     {
         _browserPanel = MakePanel(new Rect2(24, 40, 1552, 836));
-        var bg = new StyleBoxFlat { BgColor = new Color(0.09f, 0.11f, 0.14f, 1f), BorderColor = new Color(0.3f, 0.34f, 0.42f) };
-        bg.SetBorderWidthAll(1);
-        _browserPanel.AddThemeStyleboxOverride("panel", bg);
+        _browserPanel.AddThemeStyleboxOverride("panel", UiBox(UiBg, UiBorder, 10, 0, 0));
         _browserPanel.Visible = false;
         root.AddChild(_browserPanel);
 
@@ -48,8 +46,9 @@ public partial class Main
         var header = new HBoxContainer();
         header.AddThemeConstantOverride("separation", 10);
         vbox.AddChild(header);
-        var title = new Label { Text = "CONTENT BROWSER" };
+        var title = new Label { Text = "▣ CONTENT BROWSER" };
         title.AddThemeFontSizeOverride("font_size", 20);
+        title.AddThemeColorOverride("font_color", UiAccent);
         header.AddChild(title);
         _browserCount = new Label { Text = "" };
         header.AddChild(_browserCount);
@@ -107,6 +106,7 @@ public partial class Main
         body.AddChild(detail);
         var detailTitle = new Label { Text = "LIVE PREVIEW" };
         detailTitle.AddThemeFontSizeOverride("font_size", 16);
+        detailTitle.AddThemeColorOverride("font_color", UiAccent);
         detail.AddChild(detailTitle);
 
         var previewContainer = new SubViewportContainer
@@ -272,8 +272,8 @@ public partial class Main
 
     static StyleBoxFlat CardStyle(bool selected) => new()
     {
-        BgColor = selected ? new Color(0.15f, 0.27f, 0.19f) : new Color(0.12f, 0.14f, 0.18f),
-        BorderColor = selected ? new Color(0.25f, 0.95f, 0.45f) : new Color(0.28f, 0.32f, 0.38f),
+        BgColor = selected ? UiAccentDark : UiPanelLight,
+        BorderColor = selected ? UiAccent : UiBorder,
         BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2,
         CornerRadiusTopLeft = 8, CornerRadiusTopRight = 8,
         CornerRadiusBottomLeft = 8, CornerRadiusBottomRight = 8,

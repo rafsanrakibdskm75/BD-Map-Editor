@@ -9,7 +9,7 @@ using System.Text.Json;
 // recovery, help/about, logging, new map.
 public partial class Main
 {
-    public const string AppVersion = "2.14.0";
+    public const string AppVersion = "2.15.0";
     bool _dirty;
     string _currentMapPath = "";
     double _autosaveSeconds = 60;
@@ -123,6 +123,7 @@ public partial class Main
                 OkButtonText = "Recover",
                 CancelButtonText = "Discard"
             };
+            dlg.Theme = _uiTheme;
             AddChild(dlg);
             dlg.Confirmed += () =>
             {
@@ -157,6 +158,7 @@ public partial class Main
                 OkButtonText = "Quit without saving",
                 CancelButtonText = "Stay"
             };
+            dlg.Theme = _uiTheme;
             AddChild(dlg);
             dlg.Confirmed += () => { SaveSettings(); GetTree().Quit(); };
             dlg.PopupCentered(new Vector2I(480, 200));
@@ -173,6 +175,7 @@ public partial class Main
             OkButtonText = "New Map",
             CancelButtonText = "Cancel"
         };
+            dlg.Theme = _uiTheme;
         AddChild(dlg);
         dlg.Confirmed += NewMap;
         dlg.PopupCentered(new Vector2I(480, 200));
@@ -200,6 +203,7 @@ public partial class Main
     void ShowRecent()
     {
         var dlg = new AcceptDialog { Title = "Recent Maps" };
+            dlg.Theme = _uiTheme;
         var list = new ItemList { CustomMinimumSize = new Vector2(560, 260) };
         foreach (var f in _recentFiles) list.AddItem(f);
         if (_recentFiles.Count == 0) list.AddItem("(no recent maps yet - Save/Load a map first)");
@@ -215,6 +219,7 @@ public partial class Main
     void ShowSettings()
     {
         var dlg = new AcceptDialog { Title = "Settings" };
+            dlg.Theme = _uiTheme;
         var vb = new VBoxContainer();
         SpinBox Row(string label, double min, double max, double step, double val)
         {
@@ -261,6 +266,7 @@ public partial class Main
                 "Check = validation report, Export = GLB / JSON\n" +
                 "Autosave + .bak backup = 0 loss. Full guide: USER-MANUAL.md"
         };
+            dlg.Theme = _uiTheme;
         AddChild(dlg);
         dlg.PopupCentered(new Vector2I(760, 460));
     }
@@ -278,6 +284,7 @@ public partial class Main
                 "Clean-room software: no SCS/ETS2 code or assets.\n" +
                 "Map format: .bdmap (JSON) + GLB export."
         };
+            dlg.Theme = _uiTheme;
         AddChild(dlg);
         dlg.PopupCentered(new Vector2I(520, 340));
     }

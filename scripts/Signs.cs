@@ -29,7 +29,7 @@ public partial class Main
         _signPanel = MakePanel(new Rect2(620, 300, 360, 170));
         _signPanel.Visible = false;
         root.AddChild(_signPanel);
-        MakeLabel("SIGN TEXT", new Vector2(16, 12), _signPanel, 15);
+        MakeHeader("SIGN TEXT", new Vector2(16, 12), _signPanel);
         _signTextEdit = new LineEdit { Position = new Vector2(16, 48), Size = new Vector2(328, 34), Text = "Dhaka 10 km" };
         _signPanel.AddChild(_signTextEdit);
         MakeButton("Apply Text", new Vector2(16, 100), _signPanel, () =>
@@ -109,8 +109,8 @@ public partial class Main
     bool DragSignMotion(Vector2 mouse)
     {
         if (!_dragSign || _selectedSign == null) return false;
-        var gp = GroundPoint(mouse, 0f);
-        _selectedSign.Pos = new Vector3(Mathf.Snapped(gp.X, _gridSnap), 0, Mathf.Snapped(gp.Z, _gridSnap));
+        var gp = GroundPoint(mouse, _selectedSign.Pos.Y);
+        _selectedSign.Pos = new Vector3(Mathf.Snapped(gp.X, _gridSnap), _selectedSign.Pos.Y, Mathf.Snapped(gp.Z, _gridSnap));
         _selectedSign.Node.Position = _selectedSign.Pos;
         return true;
     }
