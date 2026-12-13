@@ -40,34 +40,32 @@ public partial class Main : Node3D
     public static readonly string[] RoadSurfaces =
         { "Asphalt", "Asphalt HD", "Concrete", "Brick", "Cobblestone", "Dirt" };
     static readonly System.Collections.Generic.Dictionary<string, Texture2D> _surfaceTex = new();
-    static Material RoadSurfaceMat(RoadData road)
+    // v2.14: custom texture / tint / scale override the preset surface.
+    Material SurfaceMat(string surface, string customTex, string tintHex, float texScale, float width)
     {
-        string file = road.Surface switch
+        float scale = texScale > 0 ? texScale : 1f;
+        var tint = ParseTint(tintHex, new Color(0.92f, 0.92f, 0.92f));
+        Texture2D tex = null;
+        if (!string.IsNullOrEmpty(customTex)) tex = LoadUserTexture(customTex);
+        if (tex == null && string.IsNullOrEmpty(customTex))
+            tex = PresetSurfaceTexture(surface);
+        if (tex == null) // Asphalt = procedural noise shader (tint multiplies)
         {
-            "Asphalt HD" => "GSDRoad1_Diffuse.png",
-            "Concrete" => "GSDConcrete1_Diffuse.png",
-            "Brick" => "GSDBrickRoad_Diffuse.png",
-            "Cobblestone" => "GSDCobblestoneRoad_Diffuse.png",
-            "Dirt" => "GSDDirtRoad_Diffuse.png",
-            _ => null
-        };
-        if (file == null) // Asphalt = procedural noise shader
-            return NoiseMat(new Color(0.11f,0.11f,0.13f), new Color(0.22f,0.22f,0.25f), 0.9f, 0.5f);
-        if (!_surfaceTex.TryGetValue(file, out var tex))
-        {
-            tex = GD.Load<Texture2D>("res://textures/" + file);
-            _surfaceTex[file] = tex;
+            var baseCol = new Color(0.11f, 0.11f, 0.13f) * tint / 0.92f;
+            var varCol = new Color(0.22f, 0.22f, 0.25f) * tint / 0.92f;
+            return NoiseMat(baseCol, varCol, 0.9f, 0.5f);
         }
-        if (tex == null)
-            return NoiseMat(new Color(0.11f,0.11f,0.13f), new Color(0.22f,0.22f,0.25f), 0.9f, 0.5f);
         return new StandardMaterial3D
         {
-            AlbedoTexture = tex, AlbedoColor = new Color(0.92f, 0.92f, 0.92f), Roughness = 0.95f,
+            AlbedoTexture = tex, AlbedoColor = tint, Roughness = 0.95f,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
-            Uv1Scale = new Vector3(Mathf.Max(1f, road.Width / 8f), 1f, 1f),
+            Uv1Scale = new Vector3(Mathf.Max(1f, width / 8f) * scale, scale, 1f),
             CullMode = BaseMaterial3D.CullModeEnum.Disabled
         };
     }
+
+    Material RoadSurfaceMat(RoadData road) =>
+        SurfaceMat(road.Surface, road.CustomTexture, road.TintHex, road.TexScale, road.Width);
 
     public class RoadData
     {
@@ -92,6 +90,11 @@ public partial class Main : Node3D
         public string SideMode = "Both"; // Both/Left/Right
         public bool SideFaceRoad = true, SideJitter = false;
         public string Surface = "Asphalt"; // Asphalt/Asphalt HD/Concrete/Brick/Cobblestone/Dirt
+        // v2.14 changeable textures (custom image overrides preset/material)
+        public string CustomTexture = "", TintHex = "";
+        public float TexScale = 1f;
+        public string TerrainTexture = "", TerrainTintHex = "";
+        public float TerrainTexScale = 1f;
         public string Flags = ""; // NoCollision,NoAI,Secret,LeftHand,ShowOnMap,Tunnel
         public float ViewDistance = 800f;
     }
@@ -103,6 +106,8 @@ public partial class Main : Node3D
         public float SizeX = 40f, SizeZ = 30f, RotationY = 0f;
         public float[] Heights = new float[9]; // 3x3 control grid
         public string MaterialName = "Grass";
+        public string CustomTexture = "", TintHex = "";
+        public float TexScale = 1f;
         public float VegetationDensity = 40f;
         public int Tessellation = 20;
         public float NoisePower = 0f;
@@ -117,6 +122,9 @@ public partial class Main : Node3D
         public bool Semaphores = false;
         public float[] NodeTerrainSize = { 10f, 10f, 10f, 10f };
         public string NodeTerrainMaterial = "Grass";
+        public string Surface = "Asphalt";
+        public string CustomTexture = "", TintHex = "";
+        public float TexScale = 1f;
     }
 
     Camera3D _camera;
@@ -204,6 +212,8 @@ public partial class Main : Node3D
                     RefreshConfigure();
                 }
             }
+            else if (arg == "--demo-texture")
+                CallDeferred(nameof(ApplyDemoTexture));
             else if (arg.StartsWith("--export-test="))
                 CallDeferred(nameof(ExportGlb), arg["--export-test=".Length..]);
         UpdateCamera();
@@ -481,7 +491,6 @@ public partial class Main : Node3D
     void RebuildRoads()
     {
         foreach (var c in _roadsRoot.GetChildren()) { _roadsRoot.RemoveChild(c); c.QueueFree(); }
-        var asphalt = NoiseMat(new Color(0.11f,0.11f,0.13f), new Color(0.22f,0.22f,0.25f), 0.9f, 0.5f);
         var marking = new StandardMaterial3D { AlbedoColor = new Color(0.95f, 0.95f, 0.9f), Roughness = 0.8f, CullMode = BaseMaterial3D.CullModeEnum.Disabled };
         var centerLine = new StandardMaterial3D { AlbedoColor = new Color(0.98f, 0.8f, 0.15f), Roughness = 0.8f, CullMode = BaseMaterial3D.CullModeEnum.Disabled };
         foreach (var road in _roads)
@@ -602,7 +611,27 @@ public partial class Main : Node3D
             "Sand" => new Color(0.85f, 0.75f, 0.5f),
             _ => new Color(0.25f, 0.48f, 0.2f)
         };
-        var grass = NoiseMat(tcol, tcol.Lightened(0.3f), 0.25f, 0.55f, 1f);
+        Material grass;
+        var terrainTex = LoadUserTexture(road.TerrainTexture);
+        if (terrainTex != null)
+        {
+            float ts = road.TerrainTexScale > 0 ? road.TerrainTexScale : 1f;
+            grass = new StandardMaterial3D
+            {
+                AlbedoTexture = terrainTex,
+                AlbedoColor = ParseTint(road.TerrainTintHex, Colors.White),
+                Roughness = 1f,
+                TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+                Uv1Scale = new Vector3(Mathf.Max(0.2f, road.TerrainSize / 10f) * ts, ts, 1f),
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled
+            };
+        }
+        else
+        {
+            var tc = string.IsNullOrEmpty(road.TerrainTintHex)
+                ? tcol : tcol * ParseTint(road.TerrainTintHex, Colors.White);
+            grass = NoiseMat(tc, tc.Lightened(0.3f), 0.25f, 0.55f, 1f);
+        }
         var concrete = NoiseMat(new Color(0.5f,0.5f,0.53f), new Color(0.65f,0.65f,0.68f), 0.6f, 0.35f, 0.9f);
         foreach (int sign in new[] { -1, 1 })
         {
@@ -769,7 +798,10 @@ public partial class Main : Node3D
         VegetationDensity = r.VegetationDensity, Railing = r.Railing,
         SideObjectName = r.SideObjectName, SideSpacing = r.SideSpacing, SideOffset = r.SideOffset,
         SideScale = r.SideScale, SideRotation = r.SideRotation, SideMode = r.SideMode,
-        SideFaceRoad = r.SideFaceRoad, SideJitter = r.SideJitter, Surface = r.Surface
+        SideFaceRoad = r.SideFaceRoad, SideJitter = r.SideJitter, Surface = r.Surface,
+        CustomTexture = r.CustomTexture, TintHex = r.TintHex, TexScale = r.TexScale,
+        TerrainTexture = r.TerrainTexture, TerrainTintHex = r.TerrainTintHex,
+        TerrainTexScale = r.TerrainTexScale
     };
 
     static void CopyRoadSettings(RoadData from, RoadData to)
@@ -780,6 +812,9 @@ public partial class Main : Node3D
         to.SideObjectName = from.SideObjectName; to.SideSpacing = from.SideSpacing; to.SideOffset = from.SideOffset;
         to.SideScale = from.SideScale; to.SideRotation = from.SideRotation; to.SideMode = from.SideMode;
         to.SideFaceRoad = from.SideFaceRoad; to.SideJitter = from.SideJitter; to.Surface = from.Surface;
+        to.CustomTexture = from.CustomTexture; to.TintHex = from.TintHex; to.TexScale = from.TexScale;
+        to.TerrainTexture = from.TerrainTexture; to.TerrainTintHex = from.TerrainTintHex;
+        to.TerrainTexScale = from.TerrainTexScale;
     }
 
 
@@ -856,11 +891,28 @@ public partial class Main : Node3D
                 "Sand" => new Color(0.85f, 0.75f, 0.5f),
                 _ => new Color(0.3f, 0.55f, 0.25f)
             };
-            holder.AddChild(new MeshInstance3D
+            Material patchMat;
+            var patchTex = LoadUserTexture(patch.CustomTexture);
+            if (patchTex != null)
             {
-                Mesh = mesh,
-                MaterialOverride = NoiseMat(col, col.Lightened(0.25f), 0.3f, 0.5f, 1f)
-            });
+                float ps = patch.TexScale > 0 ? patch.TexScale : 1f;
+                patchMat = new StandardMaterial3D
+                {
+                    AlbedoTexture = patchTex,
+                    AlbedoColor = ParseTint(patch.TintHex, Colors.White),
+                    Roughness = 1f,
+                    TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+                    Uv1Scale = new Vector3(ps, ps, 1f),
+                    CullMode = BaseMaterial3D.CullModeEnum.Disabled
+                };
+            }
+            else
+            {
+                var pc = string.IsNullOrEmpty(patch.TintHex)
+                    ? col : col * ParseTint(patch.TintHex, Colors.White);
+                patchMat = NoiseMat(pc, pc.Lightened(0.25f), 0.3f, 0.5f, 1f);
+            }
+            holder.AddChild(new MeshInstance3D { Mesh = mesh, MaterialOverride = patchMat });
             // vegetation on patch
             int count = (int)Mathf.Clamp(patch.SizeX * patch.SizeZ / 60f * patch.VegetationDensity / 50f, 0, 300);
             if (count > 0 && patch.MaterialName == "Grass")
@@ -978,13 +1030,13 @@ public partial class Main : Node3D
     {
         if (_prefabsRoot == null) return;
         foreach (var c in _prefabsRoot.GetChildren()) { _prefabsRoot.RemoveChild(c); c.QueueFree(); }
-        var asphalt = NoiseMat(new Color(0.11f,0.11f,0.13f), new Color(0.22f,0.22f,0.25f), 0.9f, 0.5f);
         var marking = new StandardMaterial3D { AlbedoColor = new Color(0.95f,0.95f,0.9f), CullMode = BaseMaterial3D.CullModeEnum.Disabled };
         var grass = NoiseMat(new Color(0.2f,0.4f,0.17f), new Color(0.38f,0.6f,0.24f), 0.25f, 0.55f, 1f);
         foreach (var pf in _prefabs)
         {
             var holder = new Node3D { Name = pf.Name };
             _prefabsRoot.AddChild(holder);
+            var pfAsphalt = SurfaceMat(pf.Surface, pf.CustomTexture, pf.TintHex, pf.TexScale, pf.RoadWidth);
             var ends = PrefabArmEnds(pf);
             if (pf.Type == "Roundabout")
             {
@@ -995,7 +1047,7 @@ public partial class Main : Node3D
                     float rad = i / 40f * Mathf.Tau;
                     ring.Add(pf.Center + new Vector3(Mathf.Sin(rad), 0, Mathf.Cos(rad)) * (pf.ArmLength * 0.55f));
                 }
-                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(ring, pf.RoadWidth, 0.06f), MaterialOverride = asphalt });
+                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(ring, pf.RoadWidth, 0.06f), MaterialOverride = pfAsphalt });
                 holder.AddChild(new MeshInstance3D
                 {
                     Mesh = new CylinderMesh { TopRadius = pf.ArmLength * 0.55f - pf.RoadWidth / 2f, BottomRadius = pf.ArmLength * 0.55f - pf.RoadWidth / 2f, Height = 0.3f },
@@ -1004,18 +1056,18 @@ public partial class Main : Node3D
             }
             else
             {
-                // center asphalt pad
+                // center pfAsphalt pad
                 holder.AddChild(new MeshInstance3D
                 {
                     Mesh = new BoxMesh { Size = new Vector3(pf.RoadWidth * 1.15f, 0.1f, pf.RoadWidth * 1.15f) },
-                    MaterialOverride = asphalt, Position = pf.Center + Vector3.Up * 0.05f,
+                    MaterialOverride = pfAsphalt, Position = pf.Center + Vector3.Up * 0.05f,
                     RotationDegrees = new Vector3(0, pf.RotationY, 0)
                 });
             }
             foreach (var end in ends)
             {
                 var pts = new List<Vector3> { pf.Center, end };
-                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, pf.RoadWidth, 0.055f), MaterialOverride = asphalt });
+                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, pf.RoadWidth, 0.055f), MaterialOverride = pfAsphalt });
                 var dir = (end - pf.Center).Normalized();
                 var side = new Vector3(-dir.Z, 0, dir.X);
                 holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, 0.18f, 0.075f, -(pf.RoadWidth/2f-0.35f)), MaterialOverride = marking });
@@ -1410,6 +1462,7 @@ public partial class Main : Node3D
         BuildBridgeWizard(root);
         BuildUpdater(root);
         CollectPropertyGroups();
+        BuildTextureUi(root);
         UpdateRoadInfo();
     }
 
@@ -1450,6 +1503,7 @@ public partial class Main : Node3D
             _quickBar.Visible = !_browserPanel.Visible;
         UpdateGizmo();
         UpdatePropertiesPanel();
+        UpdateTexturePanel();
         UpdateDownloadProgress();
         UpdateSectorLabel();
         TickAutosave(delta);
@@ -1909,6 +1963,10 @@ public partial class Main : Node3D
         public float BridgeHeight { get; set; } = 6f;
         public string BridgeType { get; set; } public string RailingType { get; set; } public string DividerType { get; set; }
         public string Surface { get; set; } = "Asphalt";
+        public string CustomTexture { get; set; } public string Tint { get; set; }
+        public float TexScale { get; set; } = 1f;
+        public string TerrainTexture { get; set; } public string TerrainTint { get; set; }
+        public float TerrainTexScale { get; set; } = 1f;
     }
     public class PatchDto
     {
@@ -1917,11 +1975,16 @@ public partial class Main : Node3D
         public float[] Heights { get; set; } public string MaterialName { get; set; }
         public int Tessellation { get; set; } public float NoisePower { get; set; }
         public float VegetationDensity { get; set; }
+        public string CustomTexture { get; set; } public string Tint { get; set; }
+        public float TexScale { get; set; } = 1f;
     }
     public class PrefabDto
     {
         public string Name { get; set; } public string Type { get; set; } public float[] Center { get; set; }
         public float RotationY { get; set; } public float ArmLength { get; set; } public float RoadWidth { get; set; } public bool Semaphores { get; set; } public float[] NodeTerrainSize { get; set; }
+        public string Surface { get; set; } = "Asphalt";
+        public string CustomTexture { get; set; } public string Tint { get; set; }
+        public float TexScale { get; set; } = 1f;
     }
     public class PointDto
     {
@@ -1933,11 +1996,15 @@ public partial class Main : Node3D
         public string RelPath { get; set; } public string Format { get; set; } public float Scale { get; set; }
         public float[] Entry { get; set; } public float[] Exit { get; set; }
         public List<PointDto> Points { get; set; } = new();
+        public string TexturePath { get; set; } public string Tint { get; set; }
+        public float TexScale { get; set; } = 1f;
     }
     public class PlacedAssetDto
     {
         public string DefName { get; set; } public float[] Pos { get; set; }
         public float RotY { get; set; } public float Scale { get; set; }
+        public string TexturePath { get; set; } public string Tint { get; set; }
+        public float TexScale { get; set; }
     }
     public class TriggerDto
     {
@@ -1947,6 +2014,8 @@ public partial class Main : Node3D
     public class SignDto
     {
         public float[] Pos { get; set; } public float RotY { get; set; } public string Text { get; set; }
+        public string TexturePath { get; set; } public string Tint { get; set; }
+        public float TexScale { get; set; } = 1f;
     }
     public class WaterDto
     {
@@ -1987,24 +2056,24 @@ public partial class Main : Node3D
             });
         }
         foreach (var r in _roads)
-            dto.Roads.Add(new RoadDto { Name = r.Name, Width = r.Width, Nodes = r.Nodes.Select(V).ToList(), TerrainSize = r.TerrainSize, TerrainProfile = r.TerrainProfile, TerrainMaterial = r.TerrainMaterial, SidewalkWidth = r.SidewalkWidth, VegetationDensity = r.VegetationDensity, Railing = r.Railing, Bridge = r.Bridge, BridgeHeight = r.BridgeHeight, BridgeType = r.BridgeType, RailingType = r.RailingType, DividerType = r.DividerType, Surface = r.Surface, SideObjectName = r.SideObjectName, SideSpacing = r.SideSpacing, SideOffset = r.SideOffset, SideScale = r.SideScale, SideRotation = r.SideRotation, SideMode = r.SideMode, SideFaceRoad = r.SideFaceRoad, SideJitter = r.SideJitter, Flags = r.Flags, ViewDistance = r.ViewDistance });
+            dto.Roads.Add(new RoadDto { Name = r.Name, Width = r.Width, Nodes = r.Nodes.Select(V).ToList(), TerrainSize = r.TerrainSize, TerrainProfile = r.TerrainProfile, TerrainMaterial = r.TerrainMaterial, SidewalkWidth = r.SidewalkWidth, VegetationDensity = r.VegetationDensity, Railing = r.Railing, Bridge = r.Bridge, BridgeHeight = r.BridgeHeight, BridgeType = r.BridgeType, RailingType = r.RailingType, DividerType = r.DividerType, Surface = r.Surface, CustomTexture = r.CustomTexture, Tint = r.TintHex, TexScale = r.TexScale, TerrainTexture = r.TerrainTexture, TerrainTint = r.TerrainTintHex, TerrainTexScale = r.TerrainTexScale, SideObjectName = r.SideObjectName, SideSpacing = r.SideSpacing, SideOffset = r.SideOffset, SideScale = r.SideScale, SideRotation = r.SideRotation, SideMode = r.SideMode, SideFaceRoad = r.SideFaceRoad, SideJitter = r.SideJitter, Flags = r.Flags, ViewDistance = r.ViewDistance });
         foreach (var pa in _patches)
             dto.Patches.Add(new PatchDto { Name = pa.Name, Center = V(pa.Center), SizeX = pa.SizeX, SizeZ = pa.SizeZ,
-                RotationY = pa.RotationY, Heights = pa.Heights, MaterialName = pa.MaterialName, VegetationDensity = pa.VegetationDensity, Tessellation = pa.Tessellation, NoisePower = pa.NoisePower });
+                RotationY = pa.RotationY, Heights = pa.Heights, MaterialName = pa.MaterialName, VegetationDensity = pa.VegetationDensity, Tessellation = pa.Tessellation, NoisePower = pa.NoisePower, CustomTexture = pa.CustomTexture, Tint = pa.TintHex, TexScale = pa.TexScale });
         foreach (var pf in _prefabs)
             dto.Prefabs.Add(new PrefabDto { Name = pf.Name, Type = pf.Type, Center = V(pf.Center),
-                RotationY = pf.RotationY, ArmLength = pf.ArmLength, RoadWidth = pf.RoadWidth, Semaphores = pf.Semaphores, NodeTerrainSize = pf.NodeTerrainSize });
+                RotationY = pf.RotationY, ArmLength = pf.ArmLength, RoadWidth = pf.RoadWidth, Semaphores = pf.Semaphores, NodeTerrainSize = pf.NodeTerrainSize, Surface = pf.Surface, CustomTexture = pf.CustomTexture, Tint = pf.TintHex, TexScale = pf.TexScale });
         foreach (var d in _assetDefs)
         {
-            var ad = new AssetDefDto { Name = d.Name, Category = d.Category, RelPath = d.RelPath, Format = d.Format, Scale = d.Scale, Entry = d.HasEntry ? V(d.EntryPoint) : null, Exit = d.HasExit ? V(d.ExitPoint) : null };
+            var ad = new AssetDefDto { Name = d.Name, Category = d.Category, RelPath = d.RelPath, Format = d.Format, Scale = d.Scale, TexturePath = d.TexturePath, Tint = d.TintHex, TexScale = d.TexScale, Entry = d.HasEntry ? V(d.EntryPoint) : null, Exit = d.HasExit ? V(d.ExitPoint) : null };
             foreach (var pt in d.Points)
                 ad.Points.Add(new PointDto { Name = pt.Name, Kind = pt.Kind, Pos = V(pt.Pos) });
             dto.AssetDefs.Add(ad);
         }
         foreach (var pa in _placedAssets)
-            dto.PlacedAssets.Add(new PlacedAssetDto { DefName = pa.DefName, Pos = V(pa.Pos), RotY = pa.RotY, Scale = pa.Scale });
+            dto.PlacedAssets.Add(new PlacedAssetDto { DefName = pa.DefName, Pos = V(pa.Pos), RotY = pa.RotY, Scale = pa.Scale, TexturePath = pa.TexturePath, Tint = pa.TintHex, TexScale = pa.TexScale });
         foreach (var sign in _signs)
-            dto.Signs.Add(new SignDto { Pos = V(sign.Pos), RotY = sign.RotY, Text = sign.Text });
+            dto.Signs.Add(new SignDto { Pos = V(sign.Pos), RotY = sign.RotY, Text = sign.Text, TexturePath = sign.TexturePath, Tint = sign.TintHex, TexScale = sign.TexScale });
         foreach (var w in _waters)
             dto.Waters.Add(new WaterDto { Name = w.Name, Preset = w.Preset, Pos = V(w.Pos), SizeX = w.SizeX, SizeZ = w.SizeZ, RotY = w.RotY, WaveSpeed = w.WaveSpeed, WaveHeight = w.WaveHeight });
         foreach (var trigger in _triggers)
@@ -2026,7 +2095,7 @@ public partial class Main : Node3D
         }
         _roads.Clear();
         foreach (var d in dto.Roads)
-            _roads.Add(new RoadData { Name = d.Name, Width = d.Width, Nodes = d.Nodes.Select(V).ToList(), TerrainSize = d.TerrainSize, TerrainProfile = d.TerrainProfile ?? "Plain", SidewalkWidth = d.SidewalkWidth, VegetationDensity = d.VegetationDensity, Railing = d.Railing, Bridge = d.Bridge, BridgeHeight = d.BridgeHeight, BridgeType = d.BridgeType ?? "Beam", RailingType = d.RailingType ?? "W-Beam", DividerType = d.DividerType ?? "None", Surface = d.Surface ?? "Asphalt", TerrainMaterial = d.TerrainMaterial ?? "Grass", SideObjectName = d.SideObjectName ?? "", SideSpacing = d.SideSpacing == 0 ? 25 : d.SideSpacing, SideOffset = d.SideOffset, SideScale = d.SideScale == 0 ? 1 : d.SideScale, SideRotation = d.SideRotation, SideMode = d.SideMode ?? "Both", SideFaceRoad = d.SideFaceRoad, SideJitter = d.SideJitter, Flags = d.Flags ?? "", ViewDistance = d.ViewDistance == 0 ? 800 : d.ViewDistance });
+            _roads.Add(new RoadData { Name = d.Name, Width = d.Width, Nodes = d.Nodes.Select(V).ToList(), TerrainSize = d.TerrainSize, TerrainProfile = d.TerrainProfile ?? "Plain", SidewalkWidth = d.SidewalkWidth, VegetationDensity = d.VegetationDensity, Railing = d.Railing, Bridge = d.Bridge, BridgeHeight = d.BridgeHeight, BridgeType = d.BridgeType ?? "Beam", RailingType = d.RailingType ?? "W-Beam", DividerType = d.DividerType ?? "None", Surface = d.Surface ?? "Asphalt", CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale, TerrainTexture = d.TerrainTexture ?? "", TerrainTintHex = d.TerrainTint ?? "", TerrainTexScale = d.TerrainTexScale == 0 ? 1 : d.TerrainTexScale, TerrainMaterial = d.TerrainMaterial ?? "Grass", SideObjectName = d.SideObjectName ?? "", SideSpacing = d.SideSpacing == 0 ? 25 : d.SideSpacing, SideOffset = d.SideOffset, SideScale = d.SideScale == 0 ? 1 : d.SideScale, SideRotation = d.SideRotation, SideMode = d.SideMode ?? "Both", SideFaceRoad = d.SideFaceRoad, SideJitter = d.SideJitter, Flags = d.Flags ?? "", ViewDistance = d.ViewDistance == 0 ? 800 : d.ViewDistance });
         _currentRoad = _roads.LastOrDefault();
         RebuildRoads();
         _patches.Clear();
@@ -2034,14 +2103,14 @@ public partial class Main : Node3D
             foreach (var d in dto.Patches)
                 _patches.Add(new PatchData { Name = d.Name, Center = V(d.Center), SizeX = d.SizeX, SizeZ = d.SizeZ,
                     RotationY = d.RotationY, Heights = d.Heights ?? new float[9],
-                    MaterialName = d.MaterialName ?? "Grass", VegetationDensity = d.VegetationDensity, Tessellation = d.Tessellation == 0 ? 20 : d.Tessellation, NoisePower = d.NoisePower });
+                    MaterialName = d.MaterialName ?? "Grass", VegetationDensity = d.VegetationDensity, Tessellation = d.Tessellation == 0 ? 20 : d.Tessellation, NoisePower = d.NoisePower, CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale });
         _currentPatch = _patches.LastOrDefault();
         RebuildPatches();
         _prefabs.Clear();
         if (dto.Prefabs != null)
             foreach (var d in dto.Prefabs)
                 _prefabs.Add(new PrefabData { Name = d.Name, Type = d.Type ?? "Cross", Center = V(d.Center),
-                    RotationY = d.RotationY, ArmLength = d.ArmLength, RoadWidth = d.RoadWidth, Semaphores = d.Semaphores, NodeTerrainSize = d.NodeTerrainSize ?? new float[] { 10, 10, 10, 10 } });
+                    RotationY = d.RotationY, ArmLength = d.ArmLength, RoadWidth = d.RoadWidth, Semaphores = d.Semaphores, NodeTerrainSize = d.NodeTerrainSize ?? new float[] { 10, 10, 10, 10 }, Surface = d.Surface ?? "Asphalt", CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale });
         _currentPrefab = _prefabs.LastOrDefault();
         RebuildPrefabs();
         if (dto.AssetDefs != null && dto.AssetDefs.Count > 0)
@@ -2049,7 +2118,7 @@ public partial class Main : Node3D
             _assetDefs.Clear();
             foreach (var d in dto.AssetDefs)
             {
-                var def = new AssetDef { Name = d.Name, Category = d.Category, RelPath = d.RelPath, Format = d.Format, Scale = d.Scale, EntryPoint = d.Entry != null ? V(d.Entry) : Vector3.Zero, ExitPoint = d.Exit != null ? V(d.Exit) : Vector3.Zero, HasEntry = d.Entry != null, HasExit = d.Exit != null };
+                var def = new AssetDef { Name = d.Name, Category = d.Category, RelPath = d.RelPath, Format = d.Format, Scale = d.Scale, TexturePath = d.TexturePath ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale, EntryPoint = d.Entry != null ? V(d.Entry) : Vector3.Zero, ExitPoint = d.Exit != null ? V(d.Exit) : Vector3.Zero, HasEntry = d.Entry != null, HasExit = d.Exit != null };
                 if (d.Points != null && d.Points.Count > 0)
                 {
                     foreach (var pt in d.Points)
@@ -2063,12 +2132,14 @@ public partial class Main : Node3D
         foreach (var pa in _placedAssets) pa.Node?.QueueFree();
         _placedAssets.Clear();
         _selectedAsset = null;
+        _batchPlacing = true;
         if (dto.PlacedAssets != null)
             foreach (var d in dto.PlacedAssets)
             {
                 var def = _assetDefs.FirstOrDefault(x => x.Name == d.DefName);
-                if (def != null) PlaceAsset(def, V(d.Pos), d.RotY, d.Scale);
+                if (def != null) PlaceAsset(def, V(d.Pos), d.RotY, d.Scale, d.TexturePath ?? "", d.Tint ?? "", d.TexScale);
             }
+        _batchPlacing = false;
         RefreshAssetList();
         foreach (var sign in _signs) sign.Node?.QueueFree();
         _signs.Clear();
@@ -2096,7 +2167,7 @@ public partial class Main : Node3D
         if (dto.Signs != null)
             foreach (var d in dto.Signs)
             {
-                var sign = new SignData { Pos = V(d.Pos), RotY = d.RotY, Text = d.Text ?? "Sign" };
+                var sign = new SignData { Pos = V(d.Pos), RotY = d.RotY, Text = d.Text ?? "Sign", TexturePath = d.TexturePath ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale };
                 _signs.Add(sign);
                 RebuildSign(sign);
             }

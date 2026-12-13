@@ -1,5 +1,24 @@
 # BD Map Editor - Changelog
 
+## v2.14.0 (2026-12-13) - Changeable textures everywhere + updater messages
+- TEXTURE panel (contextual, right side): change texture / tint color /
+  texture scale (repeat) for placed model, library model default (Configure
+  -> "Texture (default)...", applies to all placements + preview + side
+  objects), road surface, road terrain, Bezier patch, prefab surface and
+  sign face. Target dropdown switches what you are editing.
+- Custom image (png/jpg/webp/bmp/tga) copied into library textures_user/,
+  saved in .bdmap (packed under assets/textures_user/), undo/redo works.
+  Road/prefab preset surfaces still available in the same panel.
+- Note: models without UVs (some Sculta starters) show a flat color sample
+  of the texture; tint still works. UV-mapped models show the full texture.
+- Updater: manual Update click now ALWAYS shows a dialog - checking /
+  up-to-date / update available / "GitHub-e ekhono kono Release nai" with
+  publish steps / network or rate-limit (403) error. Root cause of "update
+  kaj kore na": repo has zero Releases, so there is nothing to download yet;
+  publish a Release with the Windows zip and in-app update will work.
+  Checks the releases list (prerelease allowed, first non-draft with zip).
+- Load/undo faster: Content Browser no longer rebuilds per placed model.
+
 ## v2.13.1 (2026-12-13) - Bugfix: empty library, point picking, top menus
 - FIX (critical): Content Browser showed "0 / 0 models" in the Windows exe.
   Seeding listed res://assets_imported, which in an exported PCK only returns

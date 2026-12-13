@@ -1,4 +1,4 @@
-# BD Map Editor v2.0.0 - User Manual
+# BD Map Editor - User Manual
 
 ## Run (Windows)
 Unzip `BDMapEditor-Windows.zip`, double-click `BDMapEditor.exe`.
@@ -36,3 +36,22 @@ Ctrl+Z/Y undo/redo, Ctrl+D duplicate, Del delete, R rotate sign/trigger.
 FBX/DAE/3DS/STL/PLY convert-er jonno `tools/assimp.exe` rakho
 (assimp.org), na hole Blender theke GLB export kore import koro.
 ETS2 .pmd direct na - Blender SCS tools diye GLB baniye nao.
+
+## Texture change (v2.14)
+- Model / sign select koro, ba Road / Bezier Patch / Prefab mode-e jao -
+  right side-e **TEXTURE** panel asbe.
+- Uporer dropdown diye target choose koro (Model / Model default /
+  Road surface / Road terrain / Patch / Prefab surface / Sign face).
+- **Change Texture...** = nijer image (png/jpg/webp) bosao,
+  **Reset Texture** = default-e ferot, **Tint** = color, **Texture scale**
+  = repeat beshi/kom. Road/prefab-e preset surface-o ekhanei ache.
+- Library model-er default texture: Assets -> Configure -> model select ->
+  **Texture (default)...** - sob placement-e lagbe.
+- Custom texture .bdmap-er vitore pack hoye jay, map share korleo thakbe.
+
+## Update (v2.14)
+- Top bar **Update** button: dialog-e result dekhabe (latest acho / update
+  ache / GitHub-e Release nai / network problem).
+- Update kaj korte GitHub repo-te Release publish thakte hobe (tag vX.Y.Z +
+  Windows zip attach). Release thakle Download & Install click-ei auto
+  update + restart.

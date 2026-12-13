@@ -11,6 +11,8 @@ public partial class Main
         public float RotY;
         public string Text = "Dhaka 10 km";
         public Node3D Node;
+        public string TexturePath = "", TintHex = "";
+        public float TexScale = 1f;
     }
 
     readonly List<SignData> _signs = new();
@@ -61,7 +63,7 @@ public partial class Main
         {
             Mesh = new BoxMesh { Size = new Vector3(3.6f, 1.3f, 0.12f) },
             Position = new Vector3(0, 3.4f, 0),
-            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.05f, 0.35f, 0.18f), Roughness = 0.6f }
+            MaterialOverride = SignFaceMat(sign)
         });
         node.AddChild(new Label3D
         {
@@ -111,5 +113,25 @@ public partial class Main
         _selectedSign.Pos = new Vector3(Mathf.Snapped(gp.X, _gridSnap), 0, Mathf.Snapped(gp.Z, _gridSnap));
         _selectedSign.Node.Position = _selectedSign.Pos;
         return true;
+    }
+}
+
+public partial class Main
+{
+    // v2.14 sign face texture/tint/scale
+    StandardMaterial3D SignFaceMat(SignData sign)
+    {
+        var tex = LoadUserTexture(sign.TexturePath);
+        float sc = sign.TexScale > 0 ? sign.TexScale : 1f;
+        return new StandardMaterial3D
+        {
+            AlbedoTexture = tex,
+            AlbedoColor = !string.IsNullOrEmpty(sign.TintHex)
+                ? ParseTint(sign.TintHex, Colors.White)
+                : tex != null ? Colors.White : new Color(0.05f, 0.35f, 0.18f),
+            Roughness = 0.6f,
+            Uv1Scale = new Vector3(sc, sc, 1f),
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic
+        };
     }
 }

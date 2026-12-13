@@ -287,8 +287,24 @@ public partial class Main
                 $"patch={_patchControls.Count} bridge={_bridgeControls.Count}");
             Check("bridge-wizard", _bridgeWizard != null && BridgeTypes.Length == 4
                 && RailingTypes.Length == 5 && DividerTypes.Length == 6, "types ok");
-            Check("updater", _updatePanel != null && IsNewer("v2.14.0", "2.13.1")
-                && !IsNewer("v2.13.1", "2.13.1") && !IsNewer("v2.13.0", "2.13.1"), UpdateRepo);
+            Check("updater", _updatePanel != null && IsNewer("v2.15.0", "2.14.0")
+                && !IsNewer("v2.14.0", "2.14.0") && !IsNewer("v2.13.1", "2.14.0"), UpdateRepo);
+            // v2.14: updater release-list parsing fixtures
+            bool parseEmpty = TryParseReleases("[]", out _, out _, out _, out int relEmpty);
+            bool parseZip = TryParseReleases(
+                "[{\"tag_name\":\"v2.15.0\",\"draft\":false,\"body\":\"notes\",\"assets\":[{\"name\":\"BDMapEditor-Windows-v2.15.0.zip\",\"browser_download_url\":\"https://example.com/x.zip\"}]}]",
+                out string relVer, out _, out string relZip, out int relCount);
+            bool parseNoZip = TryParseReleases(
+                "[{\"tag_name\":\"v2.15.0\",\"draft\":false,\"assets\":[]}]",
+                out _, out _, out string noZip, out int noZipCount);
+            bool parseDraft = TryParseReleases(
+                "[{\"tag_name\":\"v9.9.9\",\"draft\":true,\"assets\":[{\"name\":\"x.zip\",\"browser_download_url\":\"u\"}]}]",
+                out _, out _, out _, out int draftCount);
+            Check("updater-parse", parseEmpty && relEmpty == 0
+                && parseZip && relVer == "v2.15.0" && relZip.EndsWith("x.zip") && relCount == 1
+                && parseNoZip && noZip == "" && noZipCount == 1
+                && parseDraft && draftCount == 0,
+                $"empty={relEmpty} zip={relVer} draft={draftCount}");
             Check("ra-default-models", _assetDefs.Count >= 30
                 && _assetDefs.Count(d => d.Name.StartsWith("ra_")) >= 30,
                 $"library={_assetDefs.Count} ra={_assetDefs.Count(d => d.Name.StartsWith("ra_"))}");
@@ -323,7 +339,46 @@ public partial class Main
             _camDist = camBefore; UpdateCamera();
             Check("top-menus", menuOk,
                 string.Join(",", _topMenus.Select(kv => kv.Key + ":" + kv.Value.ItemCount)));
-            Check("production-version", AppVersion == "2.13.1", AppVersion);
+            // v2.14: changeable textures DTO roundtrip (placed + road + def + sign)
+            string texRel = ImportUserTextureFromRes("GSDBrickRoad_Diffuse.png");
+            var texHouse = _placedAssets.FirstOrDefault(pa => pa.DefName == "bd_house")
+                           ?? _placedAssets[0];
+            texHouse.TexturePath = texRel; texHouse.TintHex = "#ffcc88"; texHouse.TexScale = 2.5f;
+            RebuildPlacedNode(texHouse);
+            _roads[0].CustomTexture = texRel; _roads[0].TintHex = "#88ccff"; _roads[0].TexScale = 1.5f;
+            _roads[0].TerrainTexture = texRel;
+            if (_patches.Count > 0) _patches[0].CustomTexture = texRel;
+            if (_prefabs.Count > 0) { _prefabs[0].Surface = "Brick"; _prefabs[0].CustomTexture = texRel; }
+            if (_signs.Count > 0) _signs[0].TexturePath = texRel;
+            var texDef = _assetDefs.FirstOrDefault(d => d.Name == "bd_shop");
+            if (texDef != null) { texDef.TexturePath = texRel; texDef.TintHex = "#aaffaa"; }
+            string texJson = Snapshot();
+            Restore(texJson);
+            var texHouse2 = _placedAssets.FirstOrDefault(pa => pa.DefName == texHouse.DefName
+                && pa.TexturePath == texRel);
+            var texDef2 = _assetDefs.FirstOrDefault(d => d.Name == "bd_shop");
+            Check("texture-roundtrip",
+                texJson.Contains("textures_user/GSDBrickRoad_Diffuse.png")
+                && texHouse2 != null && texHouse2.TintHex == "#ffcc88"
+                && Mathf.Abs(texHouse2.TexScale - 2.5f) < 0.01f
+                && _roads[0].CustomTexture == texRel && _roads[0].TintHex == "#88ccff"
+                && _roads[0].TerrainTexture == texRel
+                && _patches[0].CustomTexture == texRel
+                && _prefabs[0].CustomTexture == texRel && _prefabs[0].Surface == "Brick"
+                && _signs[0].TexturePath == texRel
+                && texDef2 != null && texDef2.TexturePath == texRel
+                && LoadUserTexture(texRel) != null
+                && _texPanel != null,
+                $"placed={texHouse2?.TexturePath} road={_roads[0].CustomTexture}");
+            // texture file packs into .bdmap under assets/textures_user/
+            string texBdmap = ProjectSettings.GlobalizePath("user://selftest_tex.bdmap");
+            WriteBdmap(texBdmap);
+            bool texPacked;
+            using (var z = System.IO.Compression.ZipFile.OpenRead(texBdmap))
+                texPacked = z.Entries.Any(e =>
+                    e.FullName == "assets/textures_user/GSDBrickRoad_Diffuse.png");
+            Check("texture-bdmap-pack", texPacked);
+            Check("production-version", AppVersion == "2.14.0", AppVersion);
             foreach (var (ext, fn) in new (string, System.Action<string>)[]
                 { ("unitypack", ExportUnityPack), ("unrealpack", ExportUnrealPack), ("godotpack", ExportGodotPack) })
             {

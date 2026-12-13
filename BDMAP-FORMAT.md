@@ -118,3 +118,11 @@ assets/
 - `formatVersion` editor-er cheye boro hole load hobe na (update lagbe).
 - Purano plain-JSON `.bdmap` (pack chara) ekhono load hoy.
 - Sector pack export-e proti sector file-o ei `map.json` structure-ei thake.
+
+## Texture fields (v2.14)
+Roads/Patches/Prefabs/Signs/AssetDefs/PlacedAssets may carry
+`CustomTexture`/`TexturePath` (relative path like
+`textures_user/my.png`), `Tint` (`#rrggbb`) and `TexScale` (UV repeat).
+Roads also carry `TerrainTexture`/`TerrainTint`/`TerrainTexScale`.
+Custom images are packed under `assets/textures_user/` in the .bdmap and
+extracted back into the library on load. Empty/absent = default texture.

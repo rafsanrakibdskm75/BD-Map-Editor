@@ -32,6 +32,9 @@ public partial class Main
         public bool HasEntry, HasExit;
         public readonly List<ConnectionPoint> Points = new();
         public int Vertices = -1, Faces = -1, Surfaces = -1;
+        // v2.14 library default texture (applies to placements w/o own override)
+        public string TexturePath = "", TintHex = "";
+        public float TexScale = 1f;
         public Vector3 BoundsSize;
         public Vector3 BoundsMin;
     }
@@ -43,6 +46,9 @@ public partial class Main
         public float RotY;
         public float Scale = 1f;
         public Node3D Node;
+        // v2.14 per-placement texture override (empty/0 = inherit def)
+        public string TexturePath = "", TintHex = "";
+        public float TexScale = 0f;
     }
 
     readonly List<AssetDef> _assetDefs = new();
@@ -50,6 +56,7 @@ public partial class Main
     Node3D _assetsRoot;
     PlacedAsset _selectedAsset;
     bool _dragAsset;
+    bool _batchPlacing; // suppress per-place Content Browser rebuild (load/undo speed)
 
     Panel _assetPanel;
     ItemList _assetList;
@@ -192,6 +199,7 @@ public partial class Main
         }
         if (_placedAssets.Count == 0)
         {
+            _batchPlacing = true;
             // Sculta starter pack: detailed BD models instead of boxes
             void PlaceStarter(string name, Vector3 pos, float rot, string category)
             {
@@ -229,6 +237,7 @@ public partial class Main
             PlaceStarter("ra_barrel3", new Vector3(10.5f, 0, 3.5f), 20f, "RoadArchitect");
             if (_placedAssets.Count == 0 && demo != null)
                 PlaceAsset(demo, new Vector3(24, 0, 20), 20f, 1f);
+            _batchPlacing = false;
             RefreshAssetList();
         }
     }
@@ -253,7 +262,7 @@ public partial class Main
 
     void RefreshAssetList()
     {
-        if (_assetList == null) return;
+        if (_assetList == null || _batchPlacing) return;
         _assetList.Clear();
         foreach (var d in _assetDefs)
             _assetList.AddItem($"{d.Name}  [{d.Format}]  {d.Category}");
@@ -322,6 +331,14 @@ public partial class Main
             _selectedAsset = placed; AttachGizmo(() => placed.Pos, p => { placed.Pos = p; placed.Node.Position = p; }, placed.DefName);
             _assetPanel.Visible = false;
             SetStatus($"Placed {def.Name} - drag to move, R rotate 15°, Del delete.");
+        });
+        MakeButton("Texture (default)...", new Vector2(300, 380), _assetPanel, () =>
+        {
+            var def = SelectedDef();
+            if (def == null) { SetStatus("Select an asset first."); return; }
+            _texClosedKey = "";
+            _texContextKey = ""; // force texture panel refresh for this def
+            SetStatus($"Texture panel: {def.Name} default texture change koro (sob placement-e lagbe).");
         });
         _assetInfo = MakeLabel("", new Vector2(16, 772), _assetPanel, 13);
         BuildConfigureExtras();
@@ -472,7 +489,8 @@ public partial class Main
         proc.WaitForExit(120000);
     }
 
-    PlacedAsset PlaceAsset(AssetDef def, Vector3 pos, float rotY, float scale)
+    PlacedAsset PlaceAsset(AssetDef def, Vector3 pos, float rotY, float scale,
+        string texturePath = "", string tintHex = "", float texScale = 0f)
     {
         var node = LoadAssetNode(def);
         if (node == null) { SetStatus("Asset load failed: " + def.Name); return null; }
@@ -481,8 +499,17 @@ public partial class Main
         node.Scale = Vector3.One * scale;
         AddConnectionMarkers(node, def);
         _assetsRoot.AddChild(node);
-        var placed = new PlacedAsset { DefName = def.Name, Pos = pos, RotY = rotY, Scale = scale, Node = node };
+        var placed = new PlacedAsset
+        {
+            DefName = def.Name, Pos = pos, RotY = rotY, Scale = scale, Node = node,
+            TexturePath = texturePath ?? "", TintHex = tintHex ?? "", TexScale = texScale
+        };
         _placedAssets.Add(placed);
+        if (PlacedHasOwnTex(placed))
+        {
+            var eff = EffectivePlacedTex(placed);
+            ApplyModelTexture(node, eff.Path, eff.Tint, eff.Scale);
+        }
         RefreshAssetList();
         return placed;
     }
@@ -492,15 +519,19 @@ public partial class Main
         string full = Path.Combine(AssetsDir(), def.RelPath);
         if (!File.Exists(full)) return null;
         var ext = Path.GetExtension(full).ToLowerInvariant();
+        Node3D node = null;
         if (ext is ".glb" or ".gltf")
         {
             var doc = new GltfDocument();
             var state = new GltfState();
             if (doc.AppendFromFile(full, state) != Error.Ok) return null;
-            return doc.GenerateScene(state) as Node3D;
+            node = doc.GenerateScene(state) as Node3D;
         }
-        if (ext == ".obj") return LoadObj(full);
-        return null;
+        else if (ext == ".obj") node = LoadObj(full);
+        if (node != null && (!string.IsNullOrEmpty(def.TexturePath) ||
+            !string.IsNullOrEmpty(def.TintHex) || def.TexScale != 1f))
+            ApplyModelTexture(node, def.TexturePath, def.TintHex, def.TexScale);
+        return node;
     }
 
     // Basic OBJ+MTL parser (v/vt/vn/f, fan triangulation, Kd + map_Kd)

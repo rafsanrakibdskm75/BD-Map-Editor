@@ -24,8 +24,10 @@ public partial class Main
     {
         string mapJson = Snapshot();
         byte[] mapBytes = Encoding.UTF8.GetBytes(mapJson);
+        // recursive: includes textures_user/ custom textures (v2.14)
         var assetFiles = Directory.Exists(AssetsDir())
-            ? Directory.GetFiles(AssetsDir()).Select(Path.GetFileName)
+            ? Directory.GetFiles(AssetsDir(), "*", SearchOption.AllDirectories)
+                .Select(f => Path.GetRelativePath(AssetsDir(), f).Replace('\\', '/'))
                 .Where(f => !f.EndsWith(".import", StringComparison.OrdinalIgnoreCase)).ToList()
             : new List<string>();
         var manifest = new
@@ -53,7 +55,8 @@ public partial class Main
             JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true })));
         AddEntry("map.json", mapBytes);
         foreach (var file in assetFiles)
-            AddEntry("assets/" + file, File.ReadAllBytes(Path.Combine(AssetsDir(), file)));
+            AddEntry("assets/" + file, File.ReadAllBytes(
+                Path.Combine(AssetsDir(), file.Replace('/', Path.DirectorySeparatorChar))));
     }
 
     // Returns map JSON; extracts packed assets into the asset library.
@@ -94,9 +97,11 @@ public partial class Main
         int extracted = 0;
         foreach (var entry in zip.Entries.Where(e => e.FullName.StartsWith("assets/")))
         {
-            string name = Path.GetFileName(entry.FullName);
-            if (string.IsNullOrEmpty(name)) continue;
-            string dest = Path.Combine(AssetsDir(), name);
+            string rel = entry.FullName["assets/".Length..];
+            if (string.IsNullOrEmpty(rel) || rel.Contains("..")) continue;
+            string dest = Path.Combine(AssetsDir(),
+                rel.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(dest));
             using var s = entry.Open();
             using var outFs = new FileStream(dest, FileMode.Create);
             s.CopyTo(outFs);
