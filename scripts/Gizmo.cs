@@ -17,6 +17,7 @@ public partial class Main
     Vector3 _gizmoStartPos;
     float _gizmoLength = 8f;
     readonly List<Button> _quickButtons = new();
+    Panel _quickBar;
     OptionButton _itemOpt;
 
     static readonly Vector3[] GizmoAxes = { Vector3.Right, Vector3.Up, Vector3.Back };
@@ -160,7 +161,7 @@ public partial class Main
             foreach (bool isStart in new[] { true, false })
             {
                 var node = isStart ? road.Nodes[0] : road.Nodes[^1];
-                if (_camera.UnprojectPosition(node + Vector3.Up * 0.4f).DistanceTo(mouse) > 18f)
+                if (ScreenDist(node + Vector3.Up * 0.4f, mouse) > PointPickPx)
                     continue;
                 if (road == _currentRoad)
                 {
@@ -205,6 +206,7 @@ public partial class Main
     void BuildQuickTools(Control root)
     {
         var bar = MakePanel(new Rect2(238, 84, 48, 560));
+        _quickBar = bar;
         root.AddChild(bar);
         var tools = new (string Icon, string Tip, Action Act)[]
         {

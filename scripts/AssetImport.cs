@@ -70,6 +70,65 @@ public partial class Main
     ItemList _pointList;
     FileDialog _importDialog;
 
+    // v2.13.1: explicit manifest. In the exported .exe, DirAccess listing of
+    // res://assets_imported returns only .import/remap entries (imported GLBs
+    // live as .scn in the PCK), so directory-listing seeding produced an EMPTY
+    // library on Md's PC. Seed by name instead; export preset include_filter
+    // ships the raw .glb/.obj/.mtl/.png files inside the PCK.
+    public static readonly string[] DefaultAssetFiles =
+    {
+        "bd_busstop.glb",
+        "bd_cone.glb",
+        "bd_divider.glb",
+        "bd_fuelpump.glb",
+        "bd_house.glb",
+        "bd_lamp.glb",
+        "bd_mosque.glb",
+        "bd_rickshaw.glb",
+        "bd_shop.glb",
+        "bd_sign.glb",
+        "bd_teastall.glb",
+        "bd_tree.glb",
+        "demo_house.mtl",
+        "demo_house.obj",
+        "ra_atten.glb",
+        "ra_barrel.glb",
+        "ra_barrel3.glb",
+        "ra_bridge_base.glb",
+        "ra_bridge_pillar.glb",
+        "ra_cable_barrier.glb",
+        "ra_cone.glb",
+        "ra_green_blinder.glb",
+        "ra_krail.glb",
+        "ra_krail_GSDConcrete2_Diffuse.png",
+        "ra_krail_cap.glb",
+        "ra_railing1.glb",
+        "ra_railing2.glb",
+        "ra_railing3.glb",
+        "ra_railing4.glb",
+        "ra_railing5.glb",
+        "ra_railing6.glb",
+        "ra_railing7.glb",
+        "ra_railing8.glb",
+        "ra_railing9.glb",
+        "ra_railing9_GSDGalv1_Diffuse.png",
+        "ra_road_reflector.glb",
+        "ra_rumble_strip.glb",
+        "ra_sidewalk.glb",
+        "ra_sidewalk_cap.glb",
+        "ra_sign_stop.glb",
+        "ra_streetlight_double.glb",
+        "ra_streetlight_single.glb",
+        "ra_streetlight_traffic.glb",
+        "ra_suspension_pillar.glb",
+        "ra_traffic_light.glb",
+        "ra_tunnel_2l.glb",
+        "ra_tunnel_2l_cap.glb",
+        "ra_warning_sign.glb",
+        "ra_warning_sign2.glb",
+        "ra_wbeam.glb"
+    };
+
     bool _assetsSeeded;
     string AssetsDir()
     {
@@ -79,21 +138,39 @@ public partial class Main
         if (!_assetsSeeded)
         {
             _assetsSeeded = true;
-            try
-            {
-                using var res = DirAccess.Open("res://assets_imported");
-                if (res != null)
-                    foreach (var file in res.GetFiles())
-                    {
-                        string dest = Path.Combine(dir, file);
-                        if (!File.Exists(dest))
-                            File.WriteAllBytes(dest,
-                                Godot.FileAccess.GetFileAsBytes("res://assets_imported/" + file));
-                    }
-            }
-            catch { /* seeding demo assets is best-effort */ }
+            SeedDefaultAssets(dir, overwrite: false);
         }
         return dir;
+    }
+
+    int SeedDefaultAssets(string dir, bool overwrite)
+    {
+        int copied = 0;
+        foreach (var file in DefaultAssetFiles)
+        {
+            try
+            {
+                string dest = Path.Combine(dir, file);
+                if (!overwrite && File.Exists(dest)) continue;
+                var bytes = Godot.FileAccess.GetFileAsBytes("res://assets_imported/" + file);
+                if (bytes == null || bytes.Length == 0) continue;
+                File.WriteAllBytes(dest, bytes);
+                copied++;
+            }
+            catch { /* one bad file must not block the rest */ }
+        }
+        return copied;
+    }
+
+    void RestoreDefaultModels()
+    {
+        var dir = ProjectSettings.GlobalizePath("user://assets_imported");
+        Directory.CreateDirectory(dir);
+        int n = SeedDefaultAssets(dir, overwrite: true);
+        ScanAssetLibrary();
+        RefreshAssetList();
+        SetStatus($"Default models restored: {n} files, library-e {_assetDefs.Count} models.");
+        Log($"RestoreDefaultModels copied={n} library={_assetDefs.Count}");
     }
 
     void InitAssets()
@@ -534,7 +611,7 @@ public partial class Main
         foreach (var placed in _placedAssets)
         {
             if (placed.Node == null) continue;
-            if (_camera.UnprojectPosition(placed.Pos + Vector3.Up * 2f).DistanceTo(mouse) < 45f)
+            if (ScreenDist(placed.Pos + Vector3.Up * 2f, mouse) < ObjectPickPx)
             {
                 PushUndo();
                 _selectedAsset = placed; AttachGizmo(() => placed.Pos, p => { placed.Pos = p; placed.Node.Position = p; }, placed.DefName);
@@ -699,7 +776,7 @@ public partial class Main
     static MeshInstance3D MakePointMarker(string name, Vector3 pos, Color color) => new()
     {
         Name = name,
-        Mesh = new SphereMesh { Radius = 0.55f, Height = 1.1f },
+        Mesh = new SphereMesh { Radius = 0.75f, Height = 1.5f },
         Position = pos + Vector3.Up * 0.6f,
         MaterialOverride = new StandardMaterial3D
         {

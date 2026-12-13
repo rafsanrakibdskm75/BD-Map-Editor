@@ -120,7 +120,7 @@ public partial class Main
         }
         if (_itemType is "Select" or "Model")
             foreach (var trigger in _triggers)
-                if (_camera.UnprojectPosition(trigger.Pos + Vector3.Up * 4f).DistanceTo(mouse) < 50f)
+                if (ScreenDist(trigger.Pos + Vector3.Up * 4f, mouse) < ObjectPickPx + 8f)
                 {
                     PushUndo();
                     _selectedTrigger = trigger; AttachGizmo(() => trigger.Pos, p => { trigger.Pos = p; trigger.Node.Position = p; }, trigger.Name);

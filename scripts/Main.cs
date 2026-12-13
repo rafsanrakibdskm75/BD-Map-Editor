@@ -125,6 +125,13 @@ public partial class Main : Node3D
 
     Node3D _objectsRoot, _roadsRoot, _patchesRoot, _prefabsRoot;
     MeshInstance3D _selectionBox;
+    MeshInstance3D _hoverMarker;
+    MeshInstance3D _gridNode;
+    public const float PointPickPx = 32f;   // screen-space point pick radius
+    public const float ObjectPickPx = 64f;  // placed model/sign/trigger/water
+    float ScreenDist(Vector3 world, Vector2 mouse) =>
+        _camera.IsPositionBehind(world) ? 1e9f
+            : _camera.UnprojectPosition(world).DistanceTo(mouse);
     StaticBody3D _selected;
     RoadData _currentRoad;          // road being drawn / edited
     int _dragNodeIndex = -1;
@@ -288,6 +295,59 @@ public partial class Main : Node3D
             Visible = false
         };
         AddChild(_selectionBox);
+        _hoverMarker = new MeshInstance3D
+        {
+            Mesh = new SphereMesh { Radius = 0.85f, Height = 1.7f, RadialSegments = 24, Rings = 12 },
+            MaterialOverride = new StandardMaterial3D
+            {
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                AlbedoColor = new Color(1, 1, 1, 0.45f),
+                NoDepthTest = true
+            },
+            Visible = false
+        };
+        AddChild(_hoverMarker);
+    }
+
+    // Nearest editable point within PointPickPx of the cursor (any zoom).
+    bool TryHoverPoint(Vector2 mouse, out Vector3 best)
+    {
+        var found = Vector3.Zero;
+        float bestD = PointPickPx;
+        void Consider(Vector3 p)
+        {
+            float d = ScreenDist(p, mouse);
+            if (d < bestD) { bestD = d; found = p; }
+        }
+        foreach (var r in _roads) foreach (var n in r.Nodes) Consider(n + Vector3.Up * 0.4f);
+        foreach (var pf in _prefabs)
+        {
+            Consider(pf.Center + Vector3.Up * 0.8f);
+            foreach (var e in PrefabArmEnds(pf)) Consider(e + Vector3.Up * 0.4f);
+        }
+        foreach (var pa in _patches) for (int i = 0; i < 9; i++) Consider(PatchPointWorld(pa, i) + Vector3.Up * 0.3f);
+        foreach (var a in _placedAssets) Consider(a.Pos + Vector3.Up * 2f);
+        foreach (var s in _signs) Consider(s.Pos + Vector3.Up * 3f);
+        foreach (var t in _triggers) Consider(t.Pos + Vector3.Up * 4f);
+        foreach (var w in _waters) Consider(w.Pos + Vector3.Up * 1f);
+        best = found;
+        return bestD < PointPickPx;
+    }
+
+    void UpdateHover(Vector2 mouse)
+    {
+        if (_hoverMarker == null) return;
+        bool hit = TryHoverPoint(mouse, out var p);
+        _hoverMarker.Visible = hit;
+        if (hit)
+        {
+            _hoverMarker.GlobalPosition = p;
+            float s = Mathf.Clamp(_camDist / 60f, 0.6f, 2.2f);
+            _hoverMarker.Scale = Vector3.One * s;
+        }
+        Input.SetDefaultCursorShape(hit
+            ? Input.CursorShape.PointingHand : Input.CursorShape.Arrow);
     }
 
     void BuildGrid()
@@ -313,6 +373,7 @@ public partial class Main : Node3D
         Line(im, new Color(0.3f, 0.5f, 1f), new Vector3(0, 0.03f, -half), new Vector3(0, 0.03f, half));
         im.SurfaceEnd();
         mi.Mesh = im;
+        _gridNode = mi;
         AddChild(mi);
     }
 
@@ -441,7 +502,7 @@ public partial class Main : Node3D
             {
                 var node = new MeshInstance3D
                 {
-                    Mesh = new SphereMesh { Radius = active ? 0.55f : 0.4f, Height = active ? 1.1f : 0.8f },
+                    Mesh = new SphereMesh { Radius = active ? 0.75f : 0.55f, Height = active ? 1.5f : 1.1f },
                     MaterialOverride = new StandardMaterial3D
                     {
                         ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
@@ -822,7 +883,7 @@ public partial class Main : Node3D
                 for (int i = 0; i < 9; i++)
                     holder.AddChild(new MeshInstance3D
                     {
-                        Mesh = new SphereMesh { Radius = 0.55f, Height = 1.1f },
+                        Mesh = new SphereMesh { Radius = 0.75f, Height = 1.5f },
                         MaterialOverride = new StandardMaterial3D
                         {
                             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
@@ -970,7 +1031,7 @@ public partial class Main : Node3D
                 // connection node
                 holder.AddChild(new MeshInstance3D
                 {
-                    Mesh = new SphereMesh { Radius = 0.6f, Height = 1.2f },
+                    Mesh = new SphereMesh { Radius = 0.8f, Height = 1.6f },
                     MaterialOverride = new StandardMaterial3D { ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, AlbedoColor = new Color(0.95f,0.2f,0.2f), NoDepthTest = true },
                     Position = end + Vector3.Up * 0.4f
                 });
@@ -980,7 +1041,7 @@ public partial class Main : Node3D
             // center handle
             holder.AddChild(new MeshInstance3D
             {
-                Mesh = new SphereMesh { Radius = 0.7f, Height = 1.4f },
+                Mesh = new SphereMesh { Radius = 0.9f, Height = 1.8f },
                 MaterialOverride = new StandardMaterial3D { ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, AlbedoColor = new Color(0.2f,0.8f,1f), NoDepthTest = true },
                 Position = pf.Center + Vector3.Up * 0.8f
             });
@@ -1200,7 +1261,7 @@ public partial class Main : Node3D
 
     Label MakeLabel(string text, Vector2 pos, Node parent, int size = 14)
     {
-        var l = new Label { Text = text, Position = pos };
+        var l = new Label { Text = text, Position = pos, MouseFilter = Control.MouseFilterEnum.Ignore };
         l.AddThemeFontSizeOverride("font_size", size);
         parent.AddChild(l);
         return l;
@@ -1225,12 +1286,8 @@ public partial class Main : Node3D
         var top = MakePanel(new Rect2(0, 0, 1600, 74));
         root.AddChild(top);
         float x = 8;
-        foreach (var m in new[] { "File", "Edit", "Selection", "View", "Map", "Window" })
-        {
-            string menu = m;
-            MakeButton(menu, new Vector2(x, 4), top, () => SetStatus(menu + " menu - later parts."));
-            x += 82;
-        }
+        BuildTopMenus(top); // File/Edit/Selection/View/Map/Window (TopMenus.cs)
+        x = 500;
         MakeButton("Save Map", new Vector2(560, 4), top, () => _saveDialog.PopupCentered(new Vector2I(800, 500)));
         MakeButton("Load Map", new Vector2(660, 4), top, () => _loadDialog.PopupCentered(new Vector2I(800, 500)));
         MakeButton("Undo", new Vector2(760, 4), top, Undo);
@@ -1389,6 +1446,8 @@ public partial class Main : Node3D
     public override void _Process(double delta)
     {
         RotateThumbnails(delta);
+        if (_quickBar != null && _browserPanel != null)
+            _quickBar.Visible = !_browserPanel.Visible;
         UpdateGizmo();
         UpdatePropertiesPanel();
         UpdateDownloadProgress();
@@ -1493,6 +1552,7 @@ public partial class Main : Node3D
                 }
             }
             else if (_dragging && _selected != null) DragSelected(mm.Position);
+            UpdateHover(mm.Position);
             UpdateStatusCoords(mm.Position);
         }
         else if (@event is InputEventKey k && k.Pressed && !k.Echo)
@@ -1571,7 +1631,7 @@ public partial class Main : Node3D
         if ((_itemType == "Select" || _itemType == "Model") && TryAssetPress(mouse)) return;
         if (_itemType == "Prefab")
         {
-            if (_currentPrefab != null && _camera.UnprojectPosition(_currentPrefab.Center + Vector3.Up).DistanceTo(mouse) < 24f)
+            if (_currentPrefab != null && ScreenDist(_currentPrefab.Center + Vector3.Up * 0.8f, mouse) < 40f)
             {
                 PushUndo(); _dragPrefab = true; return;
             }
@@ -1595,20 +1655,25 @@ public partial class Main : Node3D
         }
         if (_itemType == "Bezier Patch")
         {
-            // drag control point?
+            // drag control point? (nearest within PointPickPx, any zoom)
+            PatchData nearPatch = null; int nearIdx = -1; float nearD = PointPickPx;
             foreach (var patch in _patches)
                 for (int i = 0; i < 9; i++)
-                    if (_camera.UnprojectPosition(PatchPointWorld(patch, i)).DistanceTo(mouse) < 16f)
-                    {
-                        PushUndo();
-                        _currentPatch = patch; _dragPatchPoint = i;
-                        _dragPatchStartHeight = patch.Heights[i]; _dragPatchStartMouse = mouse;
-                        SetStatus($"Dragging {patch.Name} point {i} height {patch.Heights[i]:0.0}m (mouse up/down)");
-                        RebuildPatches();
-                        return;
-                    }
+                {
+                    float d = ScreenDist(PatchPointWorld(patch, i) + Vector3.Up * 0.3f, mouse);
+                    if (d < nearD) { nearD = d; nearPatch = patch; nearIdx = i; }
+                }
+            if (nearPatch != null)
+            {
+                PushUndo();
+                _currentPatch = nearPatch; _dragPatchPoint = nearIdx;
+                _dragPatchStartHeight = nearPatch.Heights[nearIdx]; _dragPatchStartMouse = mouse;
+                SetStatus($"Dragging {nearPatch.Name} point {nearIdx} height {nearPatch.Heights[nearIdx]:0.0}m (mouse up/down)");
+                RebuildPatches();
+                return;
+            }
             // drag center of current patch?
-            if (_currentPatch != null && _camera.UnprojectPosition(_currentPatch.Center + Vector3.Up).DistanceTo(mouse) < 20f)
+            if (_currentPatch != null && ScreenDist(_currentPatch.Center + Vector3.Up, mouse) < 40f)
             {
                 PushUndo(); _dragPatchCenter = true; return;
             }
@@ -1634,9 +1699,15 @@ public partial class Main : Node3D
             // Shift+click node = insert new node after it; Shift+drag node = height
             if (_currentRoad != null)
             {
+                int nearNode = -1; float nearNodeD = PointPickPx;
                 for (int i = 0; i < _currentRoad.Nodes.Count; i++)
                 {
-                    if (_camera.UnprojectPosition(_currentRoad.Nodes[i] + Vector3.Up * 0.4f).DistanceTo(mouse) < 16f)
+                    float d = ScreenDist(_currentRoad.Nodes[i] + Vector3.Up * 0.4f, mouse);
+                    if (d < nearNodeD) { nearNodeD = d; nearNode = i; }
+                }
+                for (int i = nearNode; i >= 0; i = -1)
+                {
+                    if (true)
                     {
                         PushUndo();
                         if (shift)

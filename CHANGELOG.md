@@ -1,5 +1,19 @@
 # BD Map Editor - Changelog
 
+## v2.13.1 (2026-12-13) - Bugfix: empty library, point picking, top menus
+- FIX (critical): Content Browser showed "0 / 0 models" in the Windows exe.
+  Seeding listed res://assets_imported, which in an exported PCK only returns
+  .import/remap entries. Now seeds from an explicit 50-file manifest and the
+  export preset ships the raw model files (include_filter). Existing installs
+  get the defaults on next start; "Restore default models" button added.
+- Points much easier to select: 32px screen-space pick radius (any zoom),
+  nearest point wins, bigger node markers, white hover highlight + hand cursor.
+  Placed models/signs/triggers/water: 64-72px.
+- Top bar menus now real: File / Edit / Selection / View / Map / Window open
+  working dropdowns (New/Open/Save/Recent/Export/Quit, Undo/Redo/Duplicate/
+  Delete, Select/Deselect, camera/grid, validate/sector, browser/settings/
+  help/about/update).
+
 ## v2.13.0 (2026-12-13) - RoadArchitect default models + road textures
 - 23 more RoadArchitect default models in Content Browser (34 ra_* total):
   street lights (single/double/traffic), traffic light, stop sign, green

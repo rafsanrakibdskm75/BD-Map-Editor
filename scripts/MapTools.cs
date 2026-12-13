@@ -287,8 +287,8 @@ public partial class Main
                 $"patch={_patchControls.Count} bridge={_bridgeControls.Count}");
             Check("bridge-wizard", _bridgeWizard != null && BridgeTypes.Length == 4
                 && RailingTypes.Length == 5 && DividerTypes.Length == 6, "types ok");
-            Check("updater", _updatePanel != null && IsNewer("v2.14.0", "2.13.0")
-                && !IsNewer("v2.13.0", "2.13.0") && !IsNewer("v2.12.0", "2.13.0"), UpdateRepo);
+            Check("updater", _updatePanel != null && IsNewer("v2.14.0", "2.13.1")
+                && !IsNewer("v2.13.1", "2.13.1") && !IsNewer("v2.13.0", "2.13.1"), UpdateRepo);
             Check("ra-default-models", _assetDefs.Count >= 30
                 && _assetDefs.Count(d => d.Name.StartsWith("ra_")) >= 30,
                 $"library={_assetDefs.Count} ra={_assetDefs.Count(d => d.Name.StartsWith("ra_"))}");
@@ -300,7 +300,30 @@ public partial class Main
                 _roads[0].Surface);
             _roads[0].Surface = "Asphalt";
             RebuildRoads();
-            Check("production-version", AppVersion == "2.13.0", AppVersion);
+            // v2.13.1: manifest seeding (exported-exe empty library fix)
+            int manifestOnDisk = DefaultAssetFiles.Count(f =>
+                Godot.FileAccess.FileExists("res://assets_imported/" + f));
+            Check("default-asset-manifest", DefaultAssetFiles.Length >= 45
+                && manifestOnDisk == DefaultAssetFiles.Length
+                && _assetDefs.Count >= 45,
+                $"manifest={DefaultAssetFiles.Length} onDisk={manifestOnDisk} library={_assetDefs.Count}");
+            // v2.13.1: screen-space point picking + hover
+            var nodeScreen = _camera.UnprojectPosition(_roads[0].Nodes[0] + Vector3.Up * 0.4f);
+            bool hoverHit = TryHoverPoint(nodeScreen + new Vector2(20, 0), out _);
+            UpdateHover(nodeScreen);
+            Check("point-picking", hoverHit && _hoverMarker.Visible && PointPickPx >= 28f,
+                $"pickPx={PointPickPx}");
+            _hoverMarker.Visible = false;
+            // v2.13.1: top menus wired (invoke real actions)
+            float camBefore = _camDist; _camDist = 123f;
+            bool menuOk = _topMenus.Count == 6
+                && _topMenus.Values.All(m => m.ItemCount >= 3)
+                && InvokeMenuAction("View", "Reset Camera") && _camDist == 60f
+                && InvokeMenuAction("Selection", "Deselect");
+            _camDist = camBefore; UpdateCamera();
+            Check("top-menus", menuOk,
+                string.Join(",", _topMenus.Select(kv => kv.Key + ":" + kv.Value.ItemCount)));
+            Check("production-version", AppVersion == "2.13.1", AppVersion);
             foreach (var (ext, fn) in new (string, System.Action<string>)[]
                 { ("unitypack", ExportUnityPack), ("unrealpack", ExportUnrealPack), ("godotpack", ExportGodotPack) })
             {

@@ -92,7 +92,7 @@ public partial class Main
         }
         if (_itemType is "Select" or "Model")
             foreach (var sign in _signs)
-                if (_camera.UnprojectPosition(sign.Pos + Vector3.Up * 3f).DistanceTo(mouse) < 45f)
+                if (ScreenDist(sign.Pos + Vector3.Up * 3f, mouse) < ObjectPickPx)
                 {
                     PushUndo();
                     _selectedSign = sign; AttachGizmo(() => sign.Pos, p => { sign.Pos = p; sign.Node.Position = p; }, sign.Text);

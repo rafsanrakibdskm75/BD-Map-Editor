@@ -65,6 +65,9 @@ public partial class Main
         foreach (var c in new[] { "All", "Building", "Vegetation", "Sign", "Vehicle", "Prop", "Roadside" })
             _browserCategory.AddItem(c);
         header.AddChild(_browserCategory);
+        var restoreBtn = new Button { Text = "Restore default models" };
+        restoreBtn.Pressed += RestoreDefaultModels;
+        header.AddChild(restoreBtn);
         var importBtn = new Button { Text = "Import Model..." };
         importBtn.Pressed += () => _importDialog.PopupCentered(new Vector2I(900, 560));
         header.AddChild(importBtn);
@@ -225,6 +228,10 @@ public partial class Main
         }
         if (_browserCount != null)
             _browserCount.Text = $"  {shown} / {_assetDefs.Count} models";
+        if (_assetDefs.Count == 0 && _browserDetail != null)
+            _browserDetail.Text = "Library khali!\n\nUporer 'Restore default models' button click koro - " +
+                "default model gula abar load hobe.\n\nNijer model thakle 'Import Model...' diye add koro " +
+                "(GLB/OBJ/FBX/ZIP).";
     }
 
     // Card thumbnail: real 3D render, drawn once so 100+ models stay fast.

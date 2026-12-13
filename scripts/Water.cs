@@ -157,7 +157,7 @@ public partial class Main
         }
         if (_itemType is "Select" or "Model")
             foreach (var water in _waters)
-                if (_camera.UnprojectPosition(water.Pos + Vector3.Up * 1f).DistanceTo(mouse) < 50f)
+                if (ScreenDist(water.Pos + Vector3.Up * 1f, mouse) < ObjectPickPx + 8f)
                 {
                     PushUndo();
                     _selectedWater = water; AttachGizmo(() => water.Pos, p => { water.Pos = p; water.Node.Position = p; }, water.Name);
