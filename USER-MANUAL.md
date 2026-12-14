@@ -64,3 +64,41 @@ ETS2 .pmd direct na - Blender SCS tools diye GLB baniye nao.
 - Update kaj korte GitHub repo-te Release publish thakte hobe (tag vX.Y.Z +
   Windows zip attach). Release thakle Download & Install click-ei auto
   update + restart.
+
+## AI / MCP - jekono AI diye map (v2.16)
+- Editor khulle AI bridge auto ON (status bar-e `MCP ● 28765`).
+  Window menu theke on/off kora jay.
+- `mcp/` folder-e MCP server ache (`bdmap_mcp.py`, Python 3 lagbe).
+  Claude Desktop / Cursor / VS Code / Google Antigravity / Gemini CLI /
+  local model (LM Studio, Jan, Ollama+frontend) - sob config
+  `mcp/README.md`-te ache.
+- AI-ke bolo: "5km highway banao, pashe lamp, sign dao" - live map-e
+  boshe jabe, Ctrl+Z undo-o kaj korbe. Editor bondho thakleo AI
+  `.bdmap` file banate parbe, pore editor-e khulo.
+
+## Sector streaming + boro map (v2.16)
+- Map > **Generate Test Highway 5km** diye test koro: WASD diye samne
+  gele pichoner sector hide hoye jabe, fire ashle abar asbe.
+- Streaming radius: Map menu ba Settings - Low 400m / Medium 700m /
+  High 1200m / Off. Full country map-e Low/Medium rakho.
+- **Sector size** Settings-e change kora jay (50-2000m, default 200m).
+- Save/export sobsomoy puro map - hide thaka sector-o jabe.
+
+## Quality / low-end PC (v2.16)
+- Settings > Quality: **Low** (purono/low-end PC), Medium (default),
+  High (v2.15 look). Status bar-e FPS/draw/sectors dekha jay.
+- FPS kom thakle editor nijei Low suggest korbe.
+
+## Notun choto features (v2.16)
+- Ctrl+C / Ctrl+V model copy-paste, Ctrl+D duplicate (sob object-e)
+- **M** = measure tool (click kore distance)
+- Ctrl+1/2/3 camera bookmark save, 1/2/3 recall
+- Grid size + snap-to-ground Settings/Edit menu-te
+- Map > Map Statistics, Map > Export Current Sector Only
+
+## Road markings (v2.16)
+- Left panel **Road Markings...**: center line (none/solid/dashed/double,
+  white/yellow), edge lines, lane count (0 = auto), lane arrows
+  (straight/left/right), stop line - Apply to Road / ALL Roads.
+- **Add Zebra Crossing** chap diye road-e click koro; Move tool diye
+  drag, R rotate, Del delete.

@@ -126,7 +126,7 @@ public partial class Main
         var rng = new Random(road.Name.GetHashCode());
         float acc = road.SideSpacing * 0.5f;
         int placed = 0;
-        for (int i = 1; i < pts.Count && placed < 300; i++)
+        for (int i = 1; i < pts.Count && placed < SideObjectCap; i++)
         {
             float seg = pts[i].DistanceTo(pts[i - 1]);
             acc += seg;

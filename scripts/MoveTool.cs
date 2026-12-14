@@ -100,6 +100,7 @@ public partial class Main
         _selectedSign = null;
         _selectedTrigger = null;
         _selectedWater = null;
+        _selectedCrossing = null;
         if (_selected != null) Select(null);
     }
 
@@ -145,7 +146,7 @@ public partial class Main
                     ClearSelections();
                     _currentRoad = r;
                     AttachGizmo(() => r.Nodes[idx],
-                        p => { r.Nodes[idx] = p; RebuildRoads(); },
+                        p => { r.Nodes[idx] = p; RebuildRoadOnly(r); },
                         $"{r.Name} node {idx}");
                     var start = r.Nodes[idx];
                     float startWidth = r.Width;
@@ -162,7 +163,7 @@ public partial class Main
                                 r.Width = Mathf.Clamp(
                                     Mathf.Snapped(startWidth * ToolScaleFactor(m, _toolDragStartMouse), 0.5f),
                                     3f, 30f);
-                                RebuildRoads();
+                                RebuildRoadOnly(r);
                                 SetStatus($"{r.Name} width {r.Width:0.0}m (Scale drag)");
                                 return;
                             }
@@ -175,9 +176,9 @@ public partial class Main
                                 SetStatus($"{r.Name} node {idx} height {n.Y:0.0}m (Shift+drag)");
                             }
                             else r.Nodes[idx] = GroundDragPos(m, _toolDragStartMouse, start);
-                            RebuildRoads();
+                            RebuildRoadOnly(r);
                         },
-                        () => { r.Nodes[idx] = start; r.Width = startWidth; RebuildRoads(); });
+                        () => { r.Nodes[idx] = start; r.Width = startWidth; RebuildRoadOnly(r); });
                     SetStatus($"{r.Name} node {idx} selected - drag move, RGB arrow axis move, Shift+drag height, Esc cancel.");
                 });
             }
@@ -385,6 +386,31 @@ public partial class Main
                     },
                     () => { w.Pos = start; w.RotY = startRot; w.SizeX = startX; w.SizeZ = startZ; RebuildWater(w); });
                 SetStatus($"{w.Name} selected - drag {_tool.ToLowerInvariant()}, RGB arrow axis move, Esc cancel.");
+            });
+        }
+
+        foreach (var crossing in _crossings)
+        {
+            var c = crossing;
+            Add("crossing", c.Pos + Vector3.Up * 0.5f, ObjectPickPx, () =>
+            {
+                ClearSelections();
+                _selectedCrossing = c;
+                AttachGizmo(() => c.Pos, v => { c.Pos = v; c.Node.Position = v; }, "Zebra crossing");
+                var start = c.Pos; float startRot = c.RotY;
+                BeginToolDrag("Zebra crossing", mouse,
+                    m =>
+                    {
+                        if (_tool == "Rotate")
+                        {
+                            c.RotY = startRot + ToolRotateDelta(m, _toolDragStartMouse);
+                            c.Node.RotationDegrees = new Vector3(0, c.RotY, 0);
+                        }
+                        else if (_tool == "Scale") SetStatus("Crossing scale nai - Move/Rotate use koro.");
+                        else { c.Pos = GroundDragPos(m, _toolDragStartMouse, start); c.Node.Position = c.Pos; }
+                    },
+                    () => { c.Pos = start; c.RotY = startRot; c.Node.Position = start; c.Node.RotationDegrees = new Vector3(0, startRot, 0); });
+                SetStatus("Zebra crossing selected - drag move, R rotate, Del delete, Esc cancel.");
             });
         }
 

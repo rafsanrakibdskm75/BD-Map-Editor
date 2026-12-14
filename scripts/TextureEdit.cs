@@ -156,7 +156,7 @@ public partial class Main
         node.Scale = Vector3.One * placed.Scale;
         AddConnectionMarkers(node, def);
         _assetsRoot.AddChild(node);
-        placed.Node?.QueueFree();
+        placed.Node?.Free();
         placed.Node = node;
         if (PlacedHasOwnTex(placed))
         {

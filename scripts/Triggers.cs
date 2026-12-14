@@ -65,7 +65,7 @@ public partial class Main
 
     void RebuildTrigger(TriggerData trigger)
     {
-        trigger.Node?.QueueFree();
+        trigger.Node?.Free();
         var node = new Node3D { Name = trigger.Name, Position = trigger.Pos, RotationDegrees = new Vector3(0, trigger.RotY, 0) };
         var mat = new StandardMaterial3D
         {

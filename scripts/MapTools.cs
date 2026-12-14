@@ -34,7 +34,7 @@ public partial class Main
             "*.glb ; 3D Map GLB (Blender/Unity/Unreal)",
             "*.obj ; 3D Map OBJ + MTL",
             "*.png ; Top-down Map PNG (UI map)",
-            "*.sectorpack ; Sector Pack (200m sector folder + index)",
+            "*.sectorpack ; Sector Pack (sector folder + index, size Settings-e)",
             "*.unitypack ; Unity Pack (URP / Built-in / HDRP)",
             "*.unrealpack ; Unreal Engine Pack",
             "*.godotpack ; Godot Pack",
@@ -60,12 +60,12 @@ public partial class Main
         AddChild(_exportDialog);
     }
 
-    // sector = 200m cell, ETS2 style
+    // sector cell size is changeable in Settings (default 200m, ETS2 style)
     void UpdateSectorLabel()
     {
         if (_sectorLabel == null) return;
-        int sx = Mathf.FloorToInt(_camTarget.X / 200f);
-        int sz = Mathf.FloorToInt(_camTarget.Z / 200f);
+        int sx = Mathf.FloorToInt(_camTarget.X / _sectorSize);
+        int sz = Mathf.FloorToInt(_camTarget.Z / _sectorSize);
         _sectorLabel.Text = $"Sector [{sx},{sz}]  ({_camTarget.X:0},{_camTarget.Z:0})  " +
             $"R:{_roads.Count} P:{_prefabs.Count} A:{_placedAssets.Count}";
     }
@@ -138,7 +138,10 @@ public partial class Main
         SetStatus($"Validation: {issues.Count} issue(s).");
     }
 
-    void ExportGlb(string path)
+    // GLB export always contains the FULL map (hidden sectors included).
+    void ExportGlb(string path) => WithAllVisible(() => ExportGlbInner(path));
+
+    void ExportGlbInner(string path)
     {
         try
         {
@@ -155,7 +158,7 @@ public partial class Main
             var state = new GltfState();
             var err = doc.AppendFromScene(exportRoot, state);
             if (err == Error.Ok) err = doc.WriteToFilesystem(state, path);
-            exportRoot.QueueFree();
+            exportRoot.Free();
             SetStatus(err == Error.Ok ? "Exported GLB: " + path : "GLB export FAILED: " + err);
             if (err == Error.Ok) GD.Print("GLB_EXPORT_OK " + path);
         }
@@ -173,7 +176,7 @@ public partial class Main
             if (n.StartsWith("Node_") || n.StartsWith("Center") || n.StartsWith("Ctrl_") || n.StartsWith("Arrow") || n.StartsWith("EntryPoint") || n.StartsWith("ExitPoint"))
             {
                 node.RemoveChild(child); // immediate: export runs same frame
-                child.QueueFree();
+                child.Free();
             }
             else StripMarkers(child);
         }
@@ -446,7 +449,186 @@ public partial class Main
                 $"tools={_toolButtons.Count} items={_itemButtons.Count}");
             Restore(moveSnap);
             DetachGizmo();
-            Check("production-version", AppVersion == "2.15.0", AppVersion);
+
+            // v2.16 MCP bridge dispatch (simulated bridge JSON, main thread)
+            string mcpSnap = Snapshot();
+            int roadsBeforeMcp = _roads.Count;
+            string mcpReply = DispatchMcpCommand(
+                "{\"command\":\"create_road\",\"params\":{\"name\":\"McpRoad\",\"points\":[[0,0,300],[400,0,300],[800,0,340]],\"preset\":\"National\",\"surface\":\"Brick\"}}");
+            Check("mcp-create-road", mcpReply.Contains("\"ok\":true")
+                && _roads.Count == roadsBeforeMcp + 1
+                && _roads[^1].Name == "McpRoad" && _roads[^1].Width == 14f
+                && _roads[^1].Surface == "Brick", mcpReply);
+            string mcpPlace = DispatchMcpCommand(
+                "{\"command\":\"place_model\",\"params\":{\"asset\":\"bd_house\",\"pos\":[50,0,320],\"rot\":30}}");
+            string mcpList = DispatchMcpCommand("{\"command\":\"list_objects\"}");
+            string mcpInfo = DispatchMcpCommand("{\"command\":\"get_map_info\"}");
+            string mcpBad = DispatchMcpCommand(
+                "{\"command\":\"place_model\",\"params\":{\"asset\":\"no_such_model\",\"pos\":[0,0,0]}}");
+            Check("mcp-place-list-info", mcpPlace.Contains("\"ok\":true")
+                && mcpList.Contains("McpRoad") && mcpInfo.Contains("\"version\":\"2.16.0\"")
+                && mcpBad.Contains("\"ok\":false"), mcpPlace);
+            string mcpHw = DispatchMcpCommand(
+                "{\"command\":\"generate_highway\",\"params\":{\"from\":[0,0,600],\"to\":[5000,0,600],\"name\":\"McpHighway\"}}");
+            var hwRoad = _roads.FirstOrDefault(r => r.Name == "McpHighway");
+            Check("mcp-generate-highway", mcpHw.Contains("\"ok\":true") && hwRoad != null
+                && RoadLength(hwRoad) > 4900f, hwRoad != null ? RoadLength(hwRoad).ToString("0") : "null");
+            Restore(mcpSnap);
+            // v2.16 quality presets apply (MSAA / SSAO / shadow / radius)
+            ApplyQuality("Low", false);
+            bool lowOk = GetViewport().Msaa3D == Viewport.Msaa.Disabled
+                && _env != null && !_env.SsaoEnabled && !_env.GlowEnabled
+                && _sun != null && !_sun.ShadowEnabled && StreamingRadius == 400f;
+            ApplyQuality("High", false);
+            bool highOk = GetViewport().Msaa3D == Viewport.Msaa.Msaa4X
+                && _env.SsaoEnabled && _sun.ShadowEnabled && StreamingRadius == 1200f;
+            ApplyQuality("Medium", false);
+            Check("quality-presets", lowOk && highOk && StreamingRadius == 700f
+                && VegCapRoad == 300, $"low={lowOk} high={highOk}");
+            // v2.16 sector streaming: 5km highway + 200 models, camera
+            // forward -> behind hides, return -> reappears (Md's ask).
+            string streamSnap = Snapshot();
+            var savedCamTarget = _camTarget;
+            var highway = GenerateHighway(new Vector3(0, 0, 1000),
+                new Vector3(5000, 0, 1000), 14f, "Asphalt HD", "StreamHighway", false);
+            var coneDef = _assetDefs.FirstOrDefault(d => d.Name == "bd_cone")
+                          ?? _assetDefs[0];
+            _batchPlacing = true;
+            var streamModels = new List<PlacedAsset>();
+            for (int i = 0; i < 200; i++)
+            {
+                var placed = PlaceAsset(coneDef, new Vector3(i * 25f, 0, 1012), 0f, 1f);
+                if (placed != null) streamModels.Add(placed);
+            }
+            _batchPlacing = false;
+            _selectedAsset = null;
+            ApplyQuality("Low", false); // 400m radius
+            _camTarget = new Vector3(0, 0, 1000);
+            UpdateStreaming(true);
+            int nearVisible = streamModels.Count(m => m.Node.Visible);
+            bool farHidden = streamModels.Count >= 200
+                && !streamModels[^1].Node.Visible && streamModels[0].Node.Visible;
+            int sectorsAtStart = _sectorsLoaded, sectorsTotalAll = _sectorsTotal;
+            _camTarget = new Vector3(5000, 0, 1000); // fly to far end
+            UpdateStreaming(true);
+            bool farShownNearHidden = streamModels[^1].Node.Visible
+                && !streamModels[0].Node.Visible;
+            _camTarget = new Vector3(0, 0, 1000); // come back
+            UpdateStreaming(true);
+            bool backAgain = streamModels[0].Node.Visible && !streamModels[^1].Node.Visible;
+            Check("sector-streaming-5km", farHidden && farShownNearHidden && backAgain
+                && nearVisible > 0 && nearVisible < 100
+                && sectorsAtStart < sectorsTotalAll,
+                $"models={streamModels.Count} nearVisible={nearVisible} sectors={sectorsAtStart}/{sectorsTotalAll}");
+            // selected model never hidden by streaming
+            _selectedAsset = streamModels[^1];
+            UpdateStreaming(true);
+            Check("streaming-selected-kept", streamModels[^1].Node.Visible);
+            _selectedAsset = null;
+            // perf HUD text (FPS / draw / sectors / MCP)
+            UpdatePerfHud(true);
+            Check("perf-hud", _perfLabel != null && _perfLabel.Text.Contains("FPS")
+                && _perfLabel.Text.Contains("Sec ") && _perfLabel.Text.Contains("MCP"),
+                _perfLabel?.Text);
+            Check("mcp-bridge-listening", _mcpListening && McpCommands.Length >= 20,
+                $"listening={_mcpListening} commands={McpCommands.Length}");
+            Restore(streamSnap);
+            _camTarget = savedCamTarget;
+            ApplyQuality("Medium", false);
+            UpdateStreaming(true);
+            UpdateCamera();
+
+            // v2.16 point-by-point features + changeable sector size
+            SetSectorSize(500f);
+            bool sector500 = _sectorSize == 500f
+                && SectorOf(new Vector3(600, 0, 0)) == (1, 0)
+                && SectorOf(new Vector3(600, 0, 0)) != (3, 0);
+            SetSectorSize(100f);
+            bool sector100 = SectorOf(new Vector3(600, 0, 0)) == (6, 0);
+            SetSectorSize(200f);
+            Check("sector-size-changeable", sector500 && sector100
+                && _sectorSize == 200f, $"500={sector500} 100={sector100}");
+            string extraSnap = Snapshot();
+            _selectedAsset = _placedAssets[0];
+            int placedBeforeDup = _placedAssets.Count;
+            bool dupOk = DuplicateAnySelected()
+                && _placedAssets.Count == placedBeforeDup + 1;
+            CopySelectedModel();
+            var pasted = PasteModel();
+            Check("copy-paste-duplicate-model", dupOk && pasted != null
+                && _placedAssets.Count == placedBeforeDup + 2,
+                $"placed {_placedAssets.Count}");
+            ClearMeasure();
+            AddMeasurePointAt(new Vector3(0, 0, 0));
+            AddMeasurePointAt(new Vector3(300, 0, 400));
+            AddMeasurePointAt(new Vector3(300, 0, 900));
+            Check("measure-tool", Mathf.Abs(MeasureTotal() - 1000f) < 0.1f,
+                $"total={MeasureTotal():0.0}m");
+            ClearMeasure();
+            var bmTarget = _camTarget;
+            _camTarget = new Vector3(123, 0, 456);
+            SaveBookmark(1);
+            _camTarget = Vector3.Zero;
+            bool bmOk = RecallBookmark(1) && _camTarget == new Vector3(123, 0, 456);
+            _camTarget = bmTarget; UpdateCamera(); UpdateStreaming(true);
+            Check("camera-bookmark", bmOk);
+            ApplyGridStep(10f);
+            bool gridOk = _gridStep == 10f && _gridNode != null;
+            ApplyGridStep(5f);
+            _snapToGround = true;
+            _selectedAsset = _placedAssets[0];
+            _selectedAsset.Pos = new Vector3(_selectedAsset.Pos.X, 7f, _selectedAsset.Pos.Z);
+            SnapSelectedToGround();
+            bool snapOk = _selectedAsset.Pos.Y == 0f;
+            _snapToGround = false;
+            Check("grid-and-snap-ground", gridOk && snapOk && _gridStep == 5f);
+            string stats = MapStatisticsText();
+            Check("map-statistics", stats.Contains("km") && stats.Contains("Sectors")
+                && stats.Contains("Placed models"), stats.Split('\n')[0]);
+            string sectorOnlyPath = ProjectSettings.GlobalizePath("user://selftest_sector_only.json");
+            _camTarget = _roads[0].Nodes[0];
+            ExportCurrentSector(sectorOnlyPath);
+            bool sectorOnlyOk = System.IO.File.Exists(sectorOnlyPath)
+                && System.IO.File.ReadAllText(sectorOnlyPath).Contains("sector [");
+            _camTarget = bmTarget; UpdateCamera(); UpdateStreaming(true);
+            Check("export-current-sector", sectorOnlyOk);
+            Restore(extraSnap);
+            _selectedAsset = null;
+            UpdateStreaming(true);
+
+            // v2.16 road markings + zebra crossing
+            string markSnap = Snapshot();
+            _roads[0].MarkCenter = "Double";
+            _roads[0].MarkCenterColor = "White";
+            _roads[0].MarkEdge = false;
+            _roads[0].MarkLanes = 4;
+            _roads[0].MarkArrows = "Straight";
+            _roads[0].MarkArrowInterval = 40f;
+            string markJson = Snapshot();
+            Restore(markJson);
+            Check("road-markings-roundtrip",
+                _roads[0].MarkCenter == "Double" && !_roads[0].MarkEdge
+                && _roads[0].MarkLanes == 4 && _roads[0].MarkArrows == "Straight"
+                && RoadLanes(_roads[0]) == 4
+                && markJson.Contains("\"MarkCenter\": \"Double\""),
+                $"{_roads[0].MarkCenter} lanes={RoadLanes(_roads[0])}");
+            int crossingsBefore = _crossings.Count;
+            string crossReply = DispatchMcpCommand(
+                "{\"command\":\"add_zebra_crossing\",\"params\":{\"pos\":[10,0,10],\"rot\":30,\"width\":14}}");
+            string markReply = DispatchMcpCommand(
+                "{\"command\":\"set_road_markings\",\"params\":{\"index\":0,\"center\":\"Dashed\",\"centerColor\":\"Yellow\",\"edge\":true,\"lanes\":0,\"arrows\":\"Left\"}}");
+            string crossJson = Snapshot();
+            Restore(crossJson);
+            Check("zebra-crossing-mcp", crossReply.Contains("\"ok\":true")
+                && markReply.Contains("\"ok\":true")
+                && _crossings.Count == crossingsBefore + 1
+                && _crossings[^1].Width == 14f
+                && _roads[0].MarkCenter == "Dashed"
+                && _roads[0].MarkArrows == "Left",
+                $"crossings={_crossings.Count}");
+            Restore(markSnap);
+            UpdateStreaming(true);
+            Check("production-version", AppVersion == "2.16.0", AppVersion);
             foreach (var (ext, fn) in new (string, System.Action<string>)[]
                 { ("unitypack", ExportUnityPack), ("unrealpack", ExportUnrealPack), ("godotpack", ExportGodotPack) })
             {
@@ -494,6 +676,7 @@ public partial class Main
             Check("exception", false, ex.Message);
         }
         GD.Print($"SELFTEST DONE pass={pass} fail={fail}");
+        StopMcpBridge(updateHud: false);
         GetTree().Quit(fail == 0 ? 0 : 1);
     }
 }

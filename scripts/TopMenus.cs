@@ -31,6 +31,10 @@ public partial class Main
                 ("Undo", Undo),
                 ("Redo", Redo),
                 ("Duplicate", DuplicateSelected),
+                ("Copy Model (Ctrl+C)", CopySelectedModel),
+                ("Paste Model (Ctrl+V)", () => PasteModel()),
+                ("Snap Model to Ground", SnapSelectedToGround),
+                ("Snap to Ground On/Off", ToggleSnapToGround),
                 ("Delete", DeleteSelected),
             }),
             ("Selection", new (string, Action)[]
@@ -46,12 +50,26 @@ public partial class Main
                 ("Toggle Grid", ToggleGrid),
                 ("Zoom In", () => { _camDist = Mathf.Clamp(_camDist * 0.7f, 4f, 800f); UpdateCamera(); }),
                 ("Zoom Out", () => { _camDist = Mathf.Clamp(_camDist * 1.4f, 4f, 800f); UpdateCamera(); }),
+                ("Bookmark 1: Go (1)", () => RecallBookmark(0)),
+                ("Bookmark 2: Go (2)", () => RecallBookmark(1)),
+                ("Bookmark 3: Go (3)", () => RecallBookmark(2)),
+                ("Bookmark 1: Save (Ctrl+1)", () => SaveBookmark(0)),
+                ("Bookmark 2: Save (Ctrl+2)", () => SaveBookmark(1)),
+                ("Bookmark 3: Save (Ctrl+3)", () => SaveBookmark(2)),
             }),
             ("Map", new (string, Action)[]
             {
                 ("Check / Validate", ShowValidation),
                 ("Export...", () => _exportDialog.PopupCentered(new Vector2I(900, 560))),
                 ("Sector Info", ShowSectorInfo),
+                ("Generate Test Highway 5km", GenerateTestHighway5km),
+                ("Measure Distance (M)", ToggleMeasure),
+                ("Map Statistics", ShowMapStatistics),
+                ("Export Current Sector Only...", () => _sectorExportDialog.PopupCentered(new Vector2I(800, 500))),
+                ("Streaming: Low (400m)", () => { SetStreamingMode("Low"); SaveSettings(); }),
+                ("Streaming: Medium (700m)", () => { SetStreamingMode("Medium"); SaveSettings(); }),
+                ("Streaming: High (1200m)", () => { SetStreamingMode("High"); SaveSettings(); }),
+                ("Streaming: Off", () => { SetStreamingMode("Off"); SaveSettings(); }),
                 ("New Road", NewRoad),
                 ("Finish Road", FinishRoad),
             }),
@@ -59,6 +77,10 @@ public partial class Main
             {
                 ("Assets / Content Browser", ToggleContentBrowser),
                 ("Restore Default Models", RestoreDefaultModels),
+                ("AI / MCP Bridge On/Off", ToggleMcpBridge),
+                ("Quality: Low (low-end PC)", () => { ApplyQuality("Low"); RebuildRoads(); RebuildPatches(); SaveSettings(); }),
+                ("Quality: Medium", () => { ApplyQuality("Medium"); RebuildRoads(); RebuildPatches(); SaveSettings(); }),
+                ("Quality: High", () => { ApplyQuality("High"); RebuildRoads(); RebuildPatches(); SaveSettings(); }),
                 ("Settings", ShowSettings),
                 ("Check for Updates", () => CheckForUpdates(true)),
                 ("Help", ShowHelp),
@@ -159,10 +181,10 @@ public partial class Main
     void ShowSectorInfo()
     {
         var sector = new Vector2I(
-            Mathf.FloorToInt(_camTarget.X / 200f),
-            Mathf.FloorToInt(_camTarget.Z / 200f));
-        SetStatus($"Camera sector {sector} (200m sector), target ({_camTarget.X:0}, {_camTarget.Z:0}), " +
-                  $"roads {_roads.Count}, prefabs {_prefabs.Count}, patches {_patches.Count}, " +
-                  $"models {_placedAssets.Count}, signs {_signs.Count}, triggers {_triggers.Count}.");
+            Mathf.FloorToInt(_camTarget.X / _sectorSize),
+            Mathf.FloorToInt(_camTarget.Z / _sectorSize));
+        SetStatus($"Camera sector {sector} ({_sectorSize:0}m), loaded {_sectorsLoaded}/{_sectorsTotal} sectors, " +
+                  $"visible {_holdersVisible}/{_holdersTotal} objects, streaming {_streamingMode} " +
+                  $"({StreamingRadius:0}m), target ({_camTarget.X:0}, {_camTarget.Z:0}).");
     }
 }

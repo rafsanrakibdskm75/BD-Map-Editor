@@ -1,5 +1,55 @@
 # BD Map Editor - Changelog
 
+## v2.16.0 (2026-12-14) - MCP for any AI, sector streaming, low-end performance
+- AI / MCP (jekono AI map banate parbe): editor live bridge on
+  127.0.0.1:28765 (Window > AI / MCP Bridge, default ON, status bar
+  "MCP ● 28765") + standalone MCP server mcp/bdmap_mcp.py (Python stdlib,
+  stdio) with 25 tools: get_map_info, list_assets, create_road,
+  generate_highway, add_prefab, add_patch, place_model, add_sign,
+  add_trigger, add_water, set_road_texture, set_model_texture,
+  move_object, delete_object, list_objects, validate_map, save_map,
+  load_map, export_map, screenshot, set_quality, set_streaming,
+  set_camera. Editor khula thakle live map-e undo shoho kaj; bondho
+  thakle .bdmap file headless edit. mcp/README.md-te config: Claude
+  Desktop, Cursor, VS Code, Google Antigravity, Gemini CLI, ar local
+  model (Ollama/LM Studio/Jan via MCP client - server model-agnostic).
+- Sector streaming (long / full country map): full map memory-te thake,
+  camera-r radius-er baire sector hide/unload, fire ashle abar load.
+  Radius Settings/Map menu: Low 400m / Medium 700m / High 1200m / Off.
+  Roads/prefabs/patches/models/signs/triggers/water/boxes sob stream hoy;
+  selected/dragged kokhono hide hoy na. Save/load/export sobsomoy full map.
+  Map > Generate Test Highway 5km diye test koro. Ground+grid camera-r
+  sathe follow kore, tai country-size map-eo ground sesh hoy na.
+- Sector size changeable: Settings-e 50-2000m (100/200/400/500/1000
+  common, default 200m), persisted; streaming, sector readout, sector
+  export sob jaygay apply hoy.
+- Low-end performance: Quality Low/Medium/High (Settings, persisted,
+  default Medium). Low = MSAA off, SSAO/glow/fog off, shadow off,
+  vegetation/roadside cap kom, streaming 400m. Medium = MSAA 2x, glow/fog
+  on, shadow 250m, streaming 700m. High = v2.15 look (MSAA 4x, SSAO,
+  shadow 400m, streaming 1200m). Status bar-e FPS + draw calls + loaded
+  sectors + MCP indicator (Settings-e off kora jay). FPS 25-er niche 5s
+  thakle Low quality suggest kore (auto-switch kore na). Node drag-e sudhu
+  oi road rebuild hoy (age sob road); hover picking throttled; vegetation
+  MultiMesh culling AABB fixed.
+- Point-by-point editor features:
+  1. Copy/paste placed model Ctrl+C / Ctrl+V (offset shoho paste)
+  2. Duplicate (Ctrl+D) ekhon model/sign/trigger/water/prefab-eo kaj kore
+  3. Measure tool (M / Map menu): click point, segment + total distance
+  4. Camera bookmarks: Ctrl+1/2/3 save, 1/2/3 recall (View menu-o ache)
+  5. Grid size Settings-e changeable (1-50m, persisted)
+  6. Snap to ground toggle + Snap Model to Ground (Edit menu)
+  7. Map > Map Statistics: roads km, objects, sectors, bounds, file size
+  8. Map > Export Current Sector Only (sector JSON)
+  (Align/distribute na: editor-e multi-select nai, single selection.)
+- Road markings editor: left panel "Road Markings..." (Road mode) -
+  center line none/solid/dashed/double + white/yellow, edge lines on/off
+  + color, lane dividers auto-by-width ba fixed count, lane arrows
+  straight/left/right interval-e, stop line prefab-er age, zebra
+  crossing click-place (Move drag, R rotate, Del delete). Markings road
+  DTO + crossings list-e save hoy, undo/redo, GLB/OBJ export-e jay.
+  MCP: set_road_markings + add_zebra_crossing (mot 25 tool).
+
 ## v2.15.0 (2026-12-13) - Move tool fix, complete debugging, UI overhaul
 - MOVE TOOL FIX (reported: "click dis but move tool kaj kora na"): picking
   was split by item type, so with Select item + Move tool clicking a road

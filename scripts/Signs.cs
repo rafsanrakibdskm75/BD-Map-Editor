@@ -50,7 +50,7 @@ public partial class Main
 
     void RebuildSign(SignData sign)
     {
-        sign.Node?.QueueFree();
+        sign.Node?.Free();
         var node = new Node3D { Name = "Sign", Position = sign.Pos, RotationDegrees = new Vector3(0, sign.RotY, 0) };
         var steel = new StandardMaterial3D { AlbedoColor = new Color(0.6f, 0.62f, 0.65f), Metallic = 0.7f, Roughness = 0.4f };
         foreach (float x in new[] { -1.4f, 1.4f })

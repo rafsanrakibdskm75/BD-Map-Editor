@@ -88,7 +88,7 @@ public partial class Main
 
     void RebuildWater(WaterData water)
     {
-        water.Node?.QueueFree();
+        water.Node?.Free();
         var node = new Node3D { Name = water.Name, Position = water.Pos, RotationDegrees = new Vector3(0, water.RotY, 0) };
         var (shallow, deep, _, _) = WaterPreset(water.Preset);
         var shader = GD.Load<Shader>("res://shaders/water.gdshader");

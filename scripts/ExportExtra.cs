@@ -11,7 +11,7 @@ using System.Text.Json;
 public partial class Main
 {
     Node3D[] ExportRoots() => new[]
-        { _objectsRoot, _roadsRoot, _patchesRoot, _prefabsRoot, _assetsRoot, _signsRoot, _watersRoot };
+        { _objectsRoot, _roadsRoot, _patchesRoot, _prefabsRoot, _assetsRoot, _signsRoot, _watersRoot, _crossingsRoot };
 
     // ------------------------------------------------------------ OBJ
     void ExportObj(string path)
@@ -120,7 +120,7 @@ public partial class Main
                 foreach (var child in node.GetChildren()) Walk(child);
             }
             Walk(root);
-            root.QueueFree();
+            root.Free();
 
             foreach (var kv in materials)
             {
@@ -200,11 +200,11 @@ public partial class Main
                     }
             }
 
-            // sector grid (200m)
+            // sector grid (size from Settings)
             var gridCol = new Color(1, 1, 1, 0.25f);
-            for (float gx = Mathf.Floor(minX / 200) * 200; gx <= maxX; gx += 200)
+            for (float gx = Mathf.Floor(minX / _sectorSize) * _sectorSize; gx <= maxX; gx += _sectorSize)
                 Line(new Vector3(gx, 0, minZ), new Vector3(gx, 0, maxZ), 0.4f, gridCol);
-            for (float gz = Mathf.Floor(minZ / 200) * 200; gz <= maxZ; gz += 200)
+            for (float gz = Mathf.Floor(minZ / _sectorSize) * _sectorSize; gz <= maxZ; gz += _sectorSize)
                 Line(new Vector3(minX, 0, gz), new Vector3(maxX, 0, gz), 0.4f, gridCol);
 
             foreach (var p in _patches)
@@ -240,7 +240,7 @@ public partial class Main
 
             var err = img.SavePng(path);
             SetStatus(err == Error.Ok
-                ? $"Exported top-down PNG: {path} ({maxX - minX:0}x{maxZ - minZ:0}m, sector grid 200m)"
+                ? $"Exported top-down PNG: {path} ({maxX - minX:0}x{maxZ - minZ:0}m, sector grid {_sectorSize:0}m)"
                 : "PNG export FAILED: " + err);
             if (err == Error.Ok) Log("PNG export " + path);
         }
@@ -257,7 +257,7 @@ public partial class Main
             Directory.CreateDirectory(dir);
             var dto = JsonSerializer.Deserialize<MapDto>(Snapshot());
             (int, int) SectorOf(float[] p) => p == null || p.Length < 3
-                ? (0, 0) : (Mathf.FloorToInt(p[0] / 200f), Mathf.FloorToInt(p[2] / 200f));
+                ? (0, 0) : (Mathf.FloorToInt(p[0] / _sectorSize), Mathf.FloorToInt(p[2] / _sectorSize));
 
             var sectors = new SortedSet<(int, int)>();
             foreach (var r in dto.Roads) foreach (var n in r.Nodes) sectors.Add(SectorOf(n));
@@ -289,7 +289,7 @@ public partial class Main
                 {
                     sector = new[] { sx, sz },
                     file,
-                    bounds = new[] { sx * 200, sz * 200, sx * 200 + 200, sz * 200 + 200 },
+                    bounds = new[] { sx * _sectorSize, sz * _sectorSize, sx * _sectorSize + _sectorSize, sz * _sectorSize + _sectorSize },
                     roads = part.Roads.Count,
                     prefabs = part.Prefabs.Count,
                     placedAssets = part.PlacedAssets.Count
@@ -300,7 +300,7 @@ public partial class Main
                 {
                     map = dto.Name,
                     editorVersion = AppVersion,
-                    sectorSize = 200,
+                    sectorSize = _sectorSize,
                     sectors = index
                 }, new JsonSerializerOptions { WriteIndented = true }));
             SetStatus($"Exported sector pack: {dir} ({sectors.Count} sector, index.json shoho)");

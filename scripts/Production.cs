@@ -9,7 +9,7 @@ using System.Text.Json;
 // recovery, help/about, logging, new map.
 public partial class Main
 {
-    public const string AppVersion = "2.15.0";
+    public const string AppVersion = "2.16.0";
     bool _dirty;
     string _currentMapPath = "";
     double _autosaveSeconds = 60;
@@ -21,6 +21,14 @@ public partial class Main
         public float RotationSnap { get; set; } = 15f;
         public double AutosaveSeconds { get; set; } = 60;
         public List<string> Recent { get; set; } = new();
+        // v2.16 low-end + streaming + AI bridge
+        public string Quality { get; set; } = "Medium";
+        public string Streaming { get; set; } = "Medium";
+        public bool McpBridge { get; set; } = true;
+        public bool ShowPerfHud { get; set; } = true;
+        public float SectorSize { get; set; } = 200f;
+        public float GridStep { get; set; } = 5f;
+        public bool SnapToGround { get; set; } = false;
     }
 
     string SettingsPath => ProjectSettings.GlobalizePath("user://settings.json");
@@ -48,6 +56,13 @@ public partial class Main
             _autosaveSeconds = Math.Clamp(s.AutosaveSeconds, 15, 600);
             _recentFiles.Clear();
             _recentFiles.AddRange((s.Recent ?? new()).Where(File.Exists).Take(10));
+            _quality = s.Quality is "Low" or "High" ? s.Quality : "Medium";
+            _streamingMode = s.Streaming is "Low" or "High" or "Off" ? s.Streaming : "Medium";
+            _mcpBridgeEnabled = s.McpBridge;
+            _showPerfHud = s.ShowPerfHud;
+            _sectorSize = Mathf.Clamp(s.SectorSize, 50f, 2000f);
+            _gridStep = Mathf.Clamp(s.GridStep, 1f, 50f);
+            _snapToGround = s.SnapToGround;
         }
         catch (Exception ex) { Log("Settings load failed: " + ex.Message); }
     }
@@ -61,7 +76,14 @@ public partial class Main
                 GridSnap = _gridSnap,
                 RotationSnap = _rotationSnap,
                 AutosaveSeconds = _autosaveSeconds,
-                Recent = _recentFiles.Take(10).ToList()
+                Recent = _recentFiles.Take(10).ToList(),
+                Quality = _quality,
+                Streaming = _streamingMode,
+                McpBridge = _mcpBridgeEnabled,
+                ShowPerfHud = _showPerfHud,
+                SectorSize = _sectorSize,
+                GridStep = _gridStep,
+                SnapToGround = _snapToGround
             };
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(s,
                 new JsonSerializerOptions { WriteIndented = true }));
@@ -233,6 +255,41 @@ public partial class Main
         var grid = Row("Grid snap (m)", 0.1, 25, 0.1, _gridSnap);
         var rot = Row("Rotation snap (deg)", 1, 90, 1, _rotationSnap);
         var auto = Row("Autosave every (seconds)", 15, 600, 15, _autosaveSeconds);
+        var sectorRow = Row("Sector size (m) 100/200/400/500/1000", 50, 2000, 50, _sectorSize);
+        var gridRow = Row("Grid size (m)", 1, 50, 1, _gridStep);
+        OptionButton OptRow(string label, string[] items, string current)
+        {
+            var hb = new HBoxContainer();
+            hb.AddChild(new Label { Text = label, CustomMinimumSize = new Vector2(220, 0) });
+            var ob = new OptionButton();
+            foreach (var it in items) ob.AddItem(it);
+            ob.Selected = Math.Max(0, Array.IndexOf(items, current));
+            hb.AddChild(ob);
+            vb.AddChild(hb);
+            return ob;
+        }
+        var qualityOpt = OptRow("Quality (low-end PC = Low)",
+            new[] { "Low", "Medium", "High" }, _quality);
+        var streamOpt = OptRow("Sector streaming radius",
+            new[] { "Low", "Medium", "High", "Off" }, _streamingMode);
+        vb.AddChild(new Label
+        {
+            Text = "Streaming: Low 400m / Medium 700m / High 1200m.\n" +
+                   "Camera-r baire sector hide, fire ashle abar load -\n" +
+                   "full country map-o low-end PC-te smooth."
+        });
+        var mcpCheck = new CheckBox
+        {
+            Text = $"AI / MCP Bridge (127.0.0.1:{McpPort}) - jekono AI map banate parbe",
+            ButtonPressed = _mcpBridgeEnabled
+        };
+        vb.AddChild(mcpCheck);
+        var perfCheck = new CheckBox
+        {
+            Text = "Status bar-e FPS / draw calls / sectors dekhao",
+            ButtonPressed = _showPerfHud
+        };
+        vb.AddChild(perfCheck);
         vb.AddChild(new Label { Text = "Settings auto-save hobe, next start-eo thakbe." });
         dlg.AddChild(vb);
         AddChild(dlg);
@@ -241,10 +298,22 @@ public partial class Main
             _gridSnap = (float)grid.Value;
             _rotationSnap = (float)rot.Value;
             _autosaveSeconds = auto.Value;
+            string newQuality = qualityOpt.GetItemText(qualityOpt.Selected);
+            string newStreaming = streamOpt.GetItemText(streamOpt.Selected);
+            bool qualityChanged = newQuality != _quality;
+            _showPerfHud = perfCheck.ButtonPressed;
+            SetSectorSize((float)sectorRow.Value);
+            if (Math.Abs(gridRow.Value - _gridStep) > 0.01) ApplyGridStep((float)gridRow.Value);
+            if (mcpCheck.ButtonPressed != _mcpBridgeEnabled) ToggleMcpBridge();
+            ApplyQuality(newQuality, false);
+            SetStreamingMode(newStreaming);
+            if (qualityChanged) { RebuildRoads(); RebuildPatches(); }
             SaveSettings();
-            SetStatus($"Settings saved: grid {_gridSnap}m, rotation {_rotationSnap}deg, autosave {_autosaveSeconds}s");
+            UpdatePerfHud(true);
+            SetStatus($"Settings saved: quality {_quality}, streaming {_streamingMode}, " +
+                      $"MCP {(_mcpListening ? "on" : "off")}, sector {_sectorSize:0}m, grid {_gridStep:0}m, autosave {_autosaveSeconds}s");
         };
-        dlg.PopupCentered(new Vector2I(520, 300));
+        dlg.PopupCentered(new Vector2I(560, 520));
     }
 
     void ShowHelp()
@@ -264,6 +333,13 @@ public partial class Main
                 "MODEL: Assets = import/configure/library, click placed model = drag\n" +
                 "Ctrl+S save, Ctrl+Z undo, Ctrl+Y redo, Ctrl+D duplicate, Del delete\n" +
                 "Check = validation report, Export = GLB / JSON\n" +
+                "Map menu: Generate Test Highway 5km (streaming test)\n" +
+                "Settings: Quality Low/Medium/High + streaming radius\n" +
+                "Window: AI / MCP Bridge - Claude/Cursor/VS Code diye\n" +
+                "  map banano jay (mcp/README.md)\n" +
+                "Ctrl+C/V copy/paste model, M measure, 1/2/3 camera\n" +
+                "  bookmark (Ctrl+1/2/3 save), Map > Statistics /\n" +
+                "  Export Current Sector. Sector size Settings-e.\n" +
                 "Autosave + .bak backup = 0 loss. Full guide: USER-MANUAL.md"
         };
             dlg.Theme = _uiTheme;
