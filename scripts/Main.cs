@@ -1381,9 +1381,10 @@ public partial class Main : Node3D
     }
 
     Button MakeButton(string text, Vector2 pos, Node parent, Action action,
-        string tooltip = null)
+        string tooltip = null, string icon = null)
     {
         var b = new Button { Text = text, Position = pos, TooltipText = tooltip ?? text };
+        if (icon != null) SetBtnIcon(b, icon, 18);
         b.Pressed += action;
         parent.AddChild(b);
         return b;
@@ -1404,12 +1405,12 @@ public partial class Main : Node3D
         float x = 8;
         BuildTopMenus(top); // File/Edit/Selection/View/Map/Window (TopMenus.cs)
         x = 500;
-        MakeButton("💾 Save", new Vector2(560, 4), top, () => _saveDialog.PopupCentered(new Vector2I(800, 500)), "Save Map (Ctrl+S)");
-        MakeButton("📂 Load", new Vector2(645, 4), top, () => _loadDialog.PopupCentered(new Vector2I(800, 500)), "Load Map (.bdmap)");
-        MakeButton("↩ Undo", new Vector2(730, 4), top, Undo, "Undo (Ctrl+Z)");
-        MakeButton("↪ Redo", new Vector2(815, 4), top, Redo, "Redo (Ctrl+Y)");
-        MakeButton("⧉ Duplicate", new Vector2(900, 4), top, DuplicateSelected, "Duplicate selected (Ctrl+D)");
-        MakeButton("🗑 Delete", new Vector2(1015, 4), top, DeleteSelected, "Delete selected (Del)");
+        MakeButton("Save", new Vector2(556, 4), top, () => _saveDialog.PopupCentered(new Vector2I(800, 500)), "Save Map (Ctrl+S)", "save");
+        MakeButton("Load", new Vector2(640, 4), top, () => _loadDialog.PopupCentered(new Vector2I(800, 500)), "Load Map (.bdmap)", "load");
+        MakeButton("Undo", new Vector2(724, 4), top, Undo, "Undo (Ctrl+Z)", "undo");
+        MakeButton("Redo", new Vector2(806, 4), top, Redo, "Redo (Ctrl+Y)", "redo");
+        MakeButton("Duplicate", new Vector2(888, 4), top, DuplicateSelected, "Duplicate selected (Ctrl+D)", "duplicate");
+        MakeButton("Delete", new Vector2(1006, 4), top, DeleteSelected, "Delete selected (Del)", "delete");
 
         MakeLabel("Item type:", new Vector2(8, 42), top);
         var itemOpt = new OptionButton { Position = new Vector2(80, 38) };
@@ -1422,13 +1423,11 @@ public partial class Main : Node3D
         foreach (var t in Tools)
         {
             string tool = t;
-            string icon = tool switch
-            { "Select" => "↖", "Move" => "✛", "Rotate" => "⟳", _ => "⤡" };
-            var tb = MakeButton($"{icon} {tool}", new Vector2(x, 38), top,
-                () => SetTool(tool), $"Tool: {tool}");
+            var tb = MakeButton(tool, new Vector2(x, 38), top,
+                () => SetTool(tool), $"Tool: {tool}", tool.ToLowerInvariant());
             tb.ToggleMode = true;
             _toolButtons[tool] = tb;
-            x += 86;
+            x += 88;
         }
         MakeLabel("Grid snap:", new Vector2(625, 42), top);
         var gs = new SpinBox { MinValue = 0.1, MaxValue = 25, Step = 0.1, Value = _gridSnap, Position = new Vector2(705, 38) };
@@ -1446,13 +1445,13 @@ public partial class Main : Node3D
         MakeHeader("ITEM TYPE", new Vector2(10, 6), left);
         var itemIcons = new[]
         {
-            ("Select", "↖ Select"), ("Road", "═ Road"), ("Prefab", "✚ Prefab"),
-            ("Bezier Patch", "▦ Patch"), ("Terrain", "⛰ Terrain"), ("Model", "▣ Model"),
-            ("Sign", "⚑ Sign"), ("Trigger", "⬒ Trigger"), ("Water", "≈ Water")
+            ("Select", "select", "Select"), ("Road", "road", "Road"), ("Prefab", "prefab", "Prefab"),
+            ("Bezier Patch", "patch", "Patch"), ("Terrain", "terrain", "Terrain"), ("Model", "model", "Model"),
+            ("Sign", "sign", "Sign"), ("Trigger", "trigger", "Trigger"), ("Water", "water", "Water")
         };
         for (int i = 0; i < itemIcons.Length; i++)
         {
-            var (itemName, itemLabel) = itemIcons[i];
+            var (itemName, itemIcon, itemLabel) = itemIcons[i];
             var ib = new Button
             {
                 Text = itemLabel, ToggleMode = true,
@@ -1460,7 +1459,8 @@ public partial class Main : Node3D
                 Position = new Vector2(8 + (i % 3) * 73, 30 + (i / 3) * 36),
                 Size = new Vector2(70, 32)
             };
-            ib.AddThemeFontSizeOverride("font_size", 12);
+            SetBtnIcon(ib, itemIcon, 20);
+            ib.AddThemeFontSizeOverride("font_size", 11);
             ib.Pressed += () => SetItemType(itemName);
             left.AddChild(ib);
             _itemButtons.Add((ib, itemName));

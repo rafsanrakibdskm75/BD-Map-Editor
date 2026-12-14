@@ -273,7 +273,7 @@ public partial class Main
 
     void BuildAssetUi(Control root, Panel top)
     {
-        MakeButton("Assets", new Vector2(1085, 4), top, () =>
+        MakeButton("Assets", new Vector2(1088, 4), top, () =>
         {
             _browserPanel.Visible = !_browserPanel.Visible;
             if (_browserPanel.Visible)
@@ -282,7 +282,7 @@ public partial class Main
                 var def = SelectedDef() ?? _assetDefs.FirstOrDefault();
                 if (def != null) SelectBrowserAsset(_assetDefs.IndexOf(def));
             }
-        });
+        }, "Assets / Content Browser", "assets");
         _assetPanel = MakePanel(new Rect2(290, 46, 980, 806));
         _assetPanel.Visible = false;
         root.AddChild(_assetPanel);

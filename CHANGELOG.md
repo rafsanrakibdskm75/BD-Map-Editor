@@ -1,5 +1,9 @@
 # BD Map Editor - Changelog
 
+## v2.16.1 (2026-12-14) - Quick action tool icons
+- Quick-tools toolbar: drawn icons (procedural, no image files) + tiny label under each of 16 actions - Select cursor, Move 4-way arrows, Rotate circular arrow, Scale expand corners, Road with centre dashes, Prefab cross junction, Patch grid+control points, Terrain mountains, Model cube, Sign signpost, Trigger dashed zone, Water waves, Assets cube, Box+plus, Measure ruler, Bridge arch. Hover brightens, active tool accent highlight, tooltips name+use. Fits 720p height.
+- Same drawn icons on left item-type grid and top toolbar (Save/Load/Undo/Redo/Duplicate/Delete/Assets/Check/Export, Select/Move/Rotate/Scale, New/Recent/Settings/Help/About/Update).
+
 ## v2.16.0 (2026-12-14) - MCP for any AI, sector streaming, low-end performance
 - AI / MCP (jekono AI map banate parbe): editor live bridge on
   127.0.0.1:28765 (Window > AI / MCP Bridge, default ON, status bar

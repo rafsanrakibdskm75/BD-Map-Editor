@@ -9,7 +9,7 @@ using System.Text.Json;
 // recovery, help/about, logging, new map.
 public partial class Main
 {
-    public const string AppVersion = "2.16.0";
+    public const string AppVersion = "2.16.1";
     bool _dirty;
     string _currentMapPath = "";
     double _autosaveSeconds = 60;
@@ -123,12 +123,12 @@ public partial class Main
     void InitProduction(Control top)
     {
         GetTree().AutoAcceptQuit = false;
-        MakeButton("New Map", new Vector2(1010, 38), top, ConfirmNewMap);
-        MakeButton("Recent", new Vector2(1100, 38), top, ShowRecent);
-        MakeButton("Settings", new Vector2(1175, 38), top, ShowSettings);
-        MakeButton("Help", new Vector2(1260, 38), top, ShowHelp);
-        MakeButton("About", new Vector2(1325, 38), top, ShowAbout);
-        MakeButton("Update", new Vector2(1405, 38), top, () => CheckForUpdates(true));
+        MakeButton("New Map", new Vector2(1000, 38), top, ConfirmNewMap, "New Map", "new");
+        MakeButton("Recent", new Vector2(1112, 38), top, ShowRecent, "Recent maps", "recent");
+        MakeButton("Settings", new Vector2(1196, 38), top, ShowSettings, "Settings", "settings");
+        MakeButton("Help", new Vector2(1288, 38), top, ShowHelp, "Help", "help");
+        MakeButton("About", new Vector2(1352, 38), top, ShowAbout, "About", "about");
+        MakeButton("Update", new Vector2(1428, 38), top, () => CheckForUpdates(true), "Check for updates", "update");
         UpdateTitle();
         Log($"BD Map Editor v{AppVersion} started");
         // Crash/autosave recovery (skipped in self-test runs)

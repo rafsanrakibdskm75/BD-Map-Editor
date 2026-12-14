@@ -15,10 +15,10 @@ public partial class Main
 
     void BuildMapToolsUi(Control root, Panel top)
     {
-        MakeButton("Check", new Vector2(1155, 4), top, ShowValidation);
-        MakeButton("Export", new Vector2(1225, 4), top,
-            () => _exportDialog.PopupCentered(new Vector2I(900, 560)));
-        _sectorLabel = MakeLabel("", new Vector2(1310, 8), top, 14);
+        MakeButton("Check", new Vector2(1168, 4), top, ShowValidation, "Validate map", "check");
+        MakeButton("Export", new Vector2(1240, 4), top,
+            () => _exportDialog.PopupCentered(new Vector2I(900, 560)), "Export map", "export");
+        _sectorLabel = MakeLabel("", new Vector2(1345, 8), top, 14);
 
         _reportPanel = MakePanel(new Rect2(420, 110, 700, 580));
         _reportPanel.Visible = false;
@@ -279,6 +279,15 @@ public partial class Main
                 roadA.Nodes.Count.ToString());
             Restore(beforeMerge);
             Check("quick-tools", _quickButtons.Count >= 10, _quickButtons.Count.ToString());
+            Check("quick-tool-icons",
+                _quickButtons.Count == 16 && _quickButtons.TrueForAll(b =>
+                    b.Icon != null && !string.IsNullOrEmpty(b.TooltipText)
+                    && !string.IsNullOrEmpty(b.Text)),
+                string.Join(",", _quickButtons.Select(b => b.Text)));
+            Check("top-tool-icons",
+                _toolButtons.Values.All(b => b.Icon != null)
+                && _itemButtons.TrueForAll(t => t.Btn.Icon != null),
+                $"tools={_toolButtons.Count} items={_itemButtons.Count}");
             Check("sculta-starter-assets",
                 new[] { "bd_house", "bd_shop", "bd_lamp", "bd_sign", "bd_tree", "bd_busstop", "bd_teastall", "bd_mosque", "bd_fuelpump", "bd_cone", "bd_divider", "bd_rickshaw" }
                     .All(n => _assetDefs.Any(d => d.Name == n)),
@@ -466,7 +475,7 @@ public partial class Main
             string mcpBad = DispatchMcpCommand(
                 "{\"command\":\"place_model\",\"params\":{\"asset\":\"no_such_model\",\"pos\":[0,0,0]}}");
             Check("mcp-place-list-info", mcpPlace.Contains("\"ok\":true")
-                && mcpList.Contains("McpRoad") && mcpInfo.Contains("\"version\":\"2.16.0\"")
+                && mcpList.Contains("McpRoad") && mcpInfo.Contains("\"version\":\"2.16.1\"")
                 && mcpBad.Contains("\"ok\":false"), mcpPlace);
             string mcpHw = DispatchMcpCommand(
                 "{\"command\":\"generate_highway\",\"params\":{\"from\":[0,0,600],\"to\":[5000,0,600],\"name\":\"McpHighway\"}}");
@@ -628,7 +637,7 @@ public partial class Main
                 $"crossings={_crossings.Count}");
             Restore(markSnap);
             UpdateStreaming(true);
-            Check("production-version", AppVersion == "2.16.0", AppVersion);
+            Check("production-version", AppVersion == "2.16.1", AppVersion);
             foreach (var (ext, fn) in new (string, System.Action<string>)[]
                 { ("unitypack", ExportUnityPack), ("unrealpack", ExportUnrealPack), ("godotpack", ExportGodotPack) })
             {

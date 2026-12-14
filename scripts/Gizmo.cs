@@ -242,27 +242,31 @@ public partial class Main
     // ------------------------------------------------------------ quick tools
     void BuildQuickTools(Control root)
     {
-        var bar = MakePanel(new Rect2(238, 84, 48, 560));
+        // v2.16.1: drawn icons + tiny label under each (Md: icon must
+        // represent what the tool is for). 16 buttons x 38px fits 720p.
+        var bar = MakePanel(new Rect2(238, 84, 62, 620));
         _quickBar = bar;
         root.AddChild(bar);
-        var tools = new (string Icon, string Tip, Action Act, string Tool, string Item)[]
+        var tools = new (string Icon, string Label, string Tip, Action Act, string Tool, string Item)[]
         {
-            ("↖", "Select tool", () => { SetItemType("Select"); }, "Select", "Select"),
-            ("✛", "Move tool (click point/object, drag)", () => SetTool("Move"), "Move", null),
-            ("⟳", "Rotate tool (drag left/right)", () => SetTool("Rotate"), "Rotate", null),
-            ("⤡", "Scale tool (drag up/down)", () => SetTool("Scale"), "Scale", null),
-            ("═", "Road item", () => SetItemType("Road"), null, "Road"),
-            ("✚", "Prefab junction item", () => SetItemType("Prefab"), null, "Prefab"),
-            ("▦", "Bezier Patch item", () => SetItemType("Bezier Patch"), null, "Bezier Patch"),
-            ("⚑", "Sign item", () => SetItemType("Sign"), null, "Sign"),
-            ("⬒", "Trigger area item", () => SetItemType("Trigger"), null, "Trigger"),
-            ("≈", "Water item", () => SetItemType("Water"), null, "Water"),
-            ("▣", "Assets / Content Browser", () =>
+            ("select", "Select", "Select tool - click point/object", () => { SetItemType("Select"); }, "Select", "Select"),
+            ("move", "Move", "Move tool - drag point/object or RGB arrow", () => SetTool("Move"), "Move", null),
+            ("rotate", "Rotate", "Rotate tool - drag left/right (R = 15 deg)", () => SetTool("Rotate"), "Rotate", null),
+            ("scale", "Scale", "Scale tool - drag up/down", () => SetTool("Scale"), "Scale", null),
+            ("road", "Road", "Road item - click ground = node, Enter = finish", () => SetItemType("Road"), null, "Road"),
+            ("prefab", "Prefab", "Prefab junction item - click ground = place", () => SetItemType("Prefab"), null, "Prefab"),
+            ("patch", "Patch", "Bezier Patch item - deformable ground", () => SetItemType("Bezier Patch"), null, "Bezier Patch"),
+            ("terrain", "Terrain", "Terrain item - road side terrain", () => SetItemType("Terrain"), null, "Terrain"),
+            ("model", "Model", "Model item - place library model", () => SetItemType("Model"), null, "Model"),
+            ("sign", "Sign", "Sign item - editable road sign", () => SetItemType("Sign"), null, "Sign"),
+            ("trigger", "Trigger", "Trigger area item", () => SetItemType("Trigger"), null, "Trigger"),
+            ("water", "Water", "Water item - pond/river/lake/sea", () => SetItemType("Water"), null, "Water"),
+            ("assets", "Assets", "Assets / Content Browser - all models", () =>
             {
                 _browserPanel.Visible = !_browserPanel.Visible;
                 if (_browserPanel.Visible) RefreshAssetList();
             }, null, null),
-            ("＋", "Add Box", () =>
+            ("box", "Box", "Add Box object", () =>
             {
                 PushUndo();
                 var o = MakeBox($"Box_{_objectsRoot.GetChildCount() + 1:00}",
@@ -270,23 +274,36 @@ public partial class Main
                     new Color(0.6f, 0.65f, 0.75f));
                 Select(o);
             }, null, null),
+            ("measure", "Measure", "Measure tool (M) - click points, distance readout", () => ToggleMeasure(), null, null),
+            ("bridge", "Bridge", "Bridge Wizard - beam/causeway/arch/suspension", () => _bridgeWizard.Visible = !_bridgeWizard.Visible, null, null),
         };
         float y = 6;
-        foreach (var (icon, tip, act, tool, item) in tools)
+        foreach (var (icon, label, tip, act, tool, item) in tools)
         {
             var b = new Button
             {
-                Text = icon, TooltipText = tip,
+                Text = label, TooltipText = tip,
                 ToggleMode = tool != null || item != null,
-                Position = new Vector2(4, y), Size = new Vector2(40, 40)
+                Position = new Vector2(4, y), Size = new Vector2(54, 37),
+                IconAlignment = HorizontalAlignment.Center,
+                VerticalIconAlignment = VerticalAlignment.Top
             };
-            b.AddThemeFontSizeOverride("font_size", 19);
+            SetBtnIcon(b, icon, 20);
+            b.AddThemeFontSizeOverride("font_size", 8);
+            b.AddThemeConstantOverride("v_separation", 0);
+            foreach (var sbName in new[] { "normal", "hover", "pressed", "focus" })
+            {
+                var sb = (StyleBoxFlat)b.GetThemeStylebox(sbName).Duplicate();
+                sb.ContentMarginTop = 2; sb.ContentMarginBottom = 1;
+                sb.ContentMarginLeft = 1; sb.ContentMarginRight = 1;
+                b.AddThemeStyleboxOverride(sbName, sb);
+            }
             b.Pressed += act;
             bar.AddChild(b);
             _quickButtons.Add(b);
             if (tool != null) _quickToolMap.Add((b, tool));
             if (item != null) _itemButtons.Add((b, item));
-            y += 46;
+            y += 38;
         }
         RefreshToolButtons();
     }
