@@ -46,6 +46,17 @@ public partial class Main
         var header = new HBoxContainer();
         header.AddThemeConstantOverride("separation", 10);
         vbox.AddChild(header);
+        var browserLogoTex = GD.Load<Texture2D>("res://icon.png");
+        if (browserLogoTex != null)
+            header.AddChild(new TextureRect
+            {
+                Name = "BrowserLogo",
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                Texture = browserLogoTex,
+                CustomMinimumSize = new Vector2(36, 36),
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            });
         var title = new Label { Text = "▣ CONTENT BROWSER" };
         title.AddThemeFontSizeOverride("font_size", 20);
         title.AddThemeColorOverride("font_color", UiAccent);
@@ -70,6 +81,9 @@ public partial class Main
         var importBtn = new Button { Text = "Import Model..." };
         importBtn.Pressed += () => _importDialog.PopupCentered(new Vector2I(900, 560));
         header.AddChild(importBtn);
+        var managerBtn = new Button { Text = "Asset Manager" };
+        managerBtn.Pressed += () => ToggleAssetManager(true);
+        header.AddChild(managerBtn);
         var closeBtn = new Button { Text = "Close" };
         closeBtn.Pressed += () => _browserPanel.Visible = false;
         header.AddChild(closeBtn);

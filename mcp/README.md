@@ -137,7 +137,7 @@ Client-er exact config file-er jayga version onujayi bodlate pare — client-er
 MCP settings page theke confirm kore nio. Server side sob jaygay ek:
 `python bdmap_mcp.py`.
 
-## Tools (25)
+## Tools (53)
 
 | Tool | Kaj / What it does |
 |---|---|
@@ -155,7 +155,7 @@ MCP settings page theke confirm kore nio. Server side sob jaygay ek:
 | `set_model_texture` | Model texture/tint/scale |
 | `move_object` | Move/rotate/scale (road node-o) |
 | `delete_object` | Object delete |
-| `list_objects` | Sob object kind/index/pos shoho |
+| `list_objects` | Sob object kind/index/pos + layer/hidden/locked/group shoho |
 | `validate_map` | Problem check |
 | `save_map` / `load_map` | .bdmap save/load |
 | `export_map` | bdmap/glb/obj/png/json/sectorpack/unitypack/unrealpack/godotpack |
@@ -165,6 +165,37 @@ MCP settings page theke confirm kore nio. Server side sob jaygay ek:
 | `set_camera` | Camera target move (live) |
 | `set_road_markings` | Center/edge/lane lines, arrows, stop line |
 | `add_zebra_crossing` | Zebra crossing stripes |
+| `add_marking` | Pro marking entry add (25 type, dash/offset/worn/reflective, headless-o hoy) |
+| `list_markings` | Road-er marking + roadside entry list (read-only) |
+| `set_roadside` | Procedural roadside infra add (18 type: guardrail/barrier/studs/lights/drain, headless-o hoy) |
+| `apply_bd_preset` | BD preset Village/District/Regional/National/Urban (headless-o hoy) |
+| `paint_scatter` | Asset scatter / Tree-Bush-Grass paint area / village cluster (headless-o hoy) |
+| `place_building_row` | Road pashe building row (side/spacing/setback, headless-o hoy) |
+| `add_sign_template` | Sign template DirectionBoard/Warning/SpeedLimit/NoEntry/Info, Bangla+English text (headless-o hoy) |
+| `set_road_type` | classification preset (14 class) |
+| `set_lane_config` | lane configuration + per-lane edit |
+| `create_connection` | Road connection Merge/Diverge/Acceleration/Deceleration/ramp/lane add-drop/slip/CD/flyover/underpass/T/Y/cross + lane alignment (mainLaneCount/rampLaneCount/mergeTargetLane/accelLaneWidth/shoulderWidth/mergeStart/mergeEnd) (headless-o hoy) |
+| `list_connections` | Connection list (read-only, headless-o hoy) |
+| `get_network_graph` | Road network graph: nodes/edges + disconnected ramp endpoints (read-only, headless-o hoy) |
+| `create_interchange` | Diamond/Trumpet/Cloverleaf/Partial/Directional/Stack preset (headless-o hoy) |
+| `set_object_flags` | Hierarchy flags: hidden/locked/layer/group (headless-o hoy) |
+| `select_objects` | Live editor-e multi-select (items: kind+index list) |
+| `set_road_lanes` | Lanes 0=auto/1-8, laneWidth, shoulder, widthFromLanes, arrowsPerLane (headless-o hoy) |
+| `set_road_bank` | Banking -15..15 deg + autoBank curvature (headless-o hoy) |
+| `split_road` | Road split at nodeIndex (headless-o hoy) |
+| `merge_roads` | Merge two roads, matha 30m-er moddhe (headless-o hoy) |
+| `add_terrain` | Heightfield terrain boshao (pos/size/resolution, headless-o hoy) |
+| `sculpt_terrain` | Raise/Lower/Smooth/Flatten/Hole/Restore brush (center/radius/strength, headless-o hoy) |
+| `paint_terrain` | Grass/Soil/Mud/Sand/Dirt paint brush (headless-o hoy) |
+| `modify_road` | Road modify: name/width/surface/lanes/bank/bridge/points |
+| `create_bridge` | Bridge: Beam/Causeway/Arch/Suspension + height |
+| `create_junction` | Junction prefab (add_prefab alias) |
+| `place_asset` | Asset boshao (place_model alias) |
+| `modify_terrain` | Terrain brush (sculpt/paint alias) |
+| `create_water` | Water (add_water alias) |
+| `get_selected_objects` | Live editor selection (headless: empty + note) |
+| `get_map_statistics` | Counts, road km, permission/bind info |
+| `undo_action` / `redo_action` | Undo/redo (live history / headless history) |
 
 Positions `[x, y, z]` metre-e, y = height (0 = ground). Sob mutation-e
 editor-e **Undo (Ctrl+Z)** kaj kore.
@@ -189,3 +220,29 @@ ek line JSON, ek line reply:
 ```
 
 Reply: `{"ok":true,"result":{...}}` ba `{"ok":false,"error":"..."}`.
+
+
+## Security / permission (professional MCP)
+
+- **Localhost only, enforced:** bridge `127.0.0.1:28765`.
+  `BDMAP_BRIDGE_HOST`-e non-loopback dile ignore hobe.
+- **Permission:** live editor-e **AI Console > AI Permission**
+  (ReadOnly / Edit default / Full, persisted). Headless-e env
+  `BDMAP_PERMISSION=ReadOnly|Edit|Full`.
+  - ReadOnly: query tool only (`get_map_info`, `list_objects`,
+    `validate_map`, `get_selected_objects`, `get_map_statistics`...).
+  - Edit: create/modify OK; destructive (`delete_object`,
+    save/export overwrite, live `load_map`) te `confirm:true` lagbe.
+  - Full: sob allowed. AI onumoti chara map delete/overwrite parbe na.
+- **Schema validation:** required arg / type / range check, clear error.
+- **File access restriction:** live editor-e path shudhu user folder /
+  current map folder / project folder + allowed extension. Headless-e
+  working folder / temp / `BDMAP_MAP` folder / `BDMAP_ALLOWED_ROOTS`
+  (path-separator diye ekadhik). Traversal (`../`) diye baire gele
+  reject, Full/`confirm:true` chara.
+- **Audit log:** live editor `user://mcp_audit.log`; headless
+  `BDMAP_AUDIT_LOG` ba `./mcp_audit.log`. Prottek tool call log hoy.
+- **Undo:** live editor history; headless in-process history per map
+  file (`undo_action` / `redo_action`).
+- `validate_map` structured report dey: errors/warnings/suggestions
+  count + issue list (severity/category/kind/index/pos shoho).

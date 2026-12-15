@@ -37,6 +37,13 @@ public partial class Main
         public float TexScale = 1f;
         public Vector3 BoundsSize;
         public Vector3 BoundsMin;
+        // Phase 4 Asset Pro (DTO-persisted, old-map defaults)
+        public string Lod1Name = "", Lod2Name = "";
+        public float Lod1Dist = 120f, Lod2Dist = 300f;
+        public Vector3 PivotOffset;
+        public readonly List<MaterialSlot> MaterialSlots = new();
+        public string FileHash = "", FileModifiedUtc = "";
+        public long FileSize;
     }
 
     public class PlacedAsset
@@ -49,6 +56,12 @@ public partial class Main
         // v2.14 per-placement texture override (empty/0 = inherit def)
         public string TexturePath = "", TintHex = "";
         public float TexScale = 0f;
+        // v2.17.0 pro: hierarchy flags (persisted in DTO)
+        public bool Hidden, Locked;
+        public string Layer = "Default", GroupId = "";
+        // Phase 4 runtime state (not saved)
+        public int LodLevel;
+        public bool IsPlaceholder;
     }
 
     readonly List<AssetDef> _assetDefs = new();
@@ -84,9 +97,26 @@ public partial class Main
     // ships the raw .glb/.obj/.mtl/.png files inside the PCK.
     public static readonly string[] DefaultAssetFiles =
     {
+        // Realistic BD environment props (Unreleased)
+        "bd_boundary_wall.mtl",
+        "bd_boundary_wall.obj",
+        "bd_brick_house.mtl",
+        "bd_brick_house.obj",
         "bd_busstop.glb",
+        "bd_concrete_building.mtl",
+        "bd_concrete_building.obj",
         "bd_cone.glb",
         "bd_divider.glb",
+        "bd_drainage_ditch.mtl",
+        "bd_drainage_ditch.obj",
+        "bd_electric_pole.mtl",
+        "bd_electric_pole.obj",
+        "bd_market_stall.mtl",
+        "bd_market_stall.obj",
+        "bd_tin_house.mtl",
+        "bd_tin_house.obj",
+        "bd_transformer.mtl",
+        "bd_transformer.obj",
         "bd_fuelpump.glb",
         "bd_house.glb",
         "bd_lamp.glb",
@@ -214,13 +244,21 @@ public partial class Main
             PlaceStarter("bd_lamp", new Vector3(8, 0, -6), 90f, "Roadside");
             PlaceStarter("bd_lamp", new Vector3(-14, 0, 14), -90f, "Roadside");
             PlaceStarter("bd_sign", new Vector3(16, 0, -20), 180f, "Sign");
-            PlaceStarter("bd_tree", new Vector3(-8, 0, 22), 0f, "Vegetation");
-            PlaceStarter("bd_tree", new Vector3(34, 0, -2), 70f, "Vegetation");
             PlaceStarter("bd_busstop", new Vector3(-26, 0, 6), 35f, "Roadside");
             PlaceStarter("bd_teastall", new Vector3(30, 0, 34), -25f, "Building");
             PlaceStarter("bd_mosque", new Vector3(-38, 0, -30), 20f, "Building");
             PlaceStarter("bd_fuelpump", new Vector3(42, 0, -28), -15f, "Building");
             PlaceStarter("bd_rickshaw", new Vector3(6, 0, 16), 120f, "Vehicle");
+            // Realistic BD environment props (new defaults)
+            PlaceStarter("bd_concrete_building", new Vector3(-52, 0, -42), 15f, "Building");
+            PlaceStarter("bd_brick_house", new Vector3(58, 0, 44), -140f, "Building");
+            PlaceStarter("bd_tin_house", new Vector3(-46, 0, 38), 70f, "Building");
+            PlaceStarter("bd_market_stall", new Vector3(24, 0, -26), 180f, "Building");
+            PlaceStarter("bd_market_stall", new Vector3(31, 0, -26), 175f, "Building");
+            PlaceStarter("bd_boundary_wall", new Vector3(-52, 0, -30), 15f, "Roadside");
+            PlaceStarter("bd_boundary_wall", new Vector3(-40, 0, -30), 15f, "Roadside");
+            PlaceStarter("bd_electric_pole", new Vector3(-20, 0, 16), 90f, "Roadside");
+            PlaceStarter("bd_electric_pole", new Vector3(20, 0, 16), 90f, "Roadside");
             PlaceStarter("bd_cone", new Vector3(3, 0, -3), 0f, "Roadside");
             PlaceStarter("bd_cone", new Vector3(5.5f, 0, -3), 0f, "Roadside");
             PlaceStarter("bd_divider", new Vector3(-4, 0, -8), 90f, "Roadside");
@@ -244,19 +282,41 @@ public partial class Main
 
     void ScanAssetLibrary()
     {
+        // Phase 4: keep existing def objects (category/scale/points/
+        // texture/LOD/pivot/slots/hash) for files still present - a
+        // rescan or batch import must not wipe Configure work.
+        var old = _assetDefs
+            .GroupBy(d => d.RelPath ?? "")
+            .ToDictionary(g => g.Key, g => g.First());
         _assetDefs.Clear();
         var dir = AssetsDir();
         foreach (var file in Directory.GetFiles(dir))
         {
             var ext = Path.GetExtension(file).ToLowerInvariant();
             if (ext is ".glb" or ".gltf" or ".obj")
-                _assetDefs.Add(new AssetDef
+            {
+                string rel = Path.GetFileName(file);
+                if (old.TryGetValue(rel, out var def))
                 {
-                    Name = Path.GetFileNameWithoutExtension(file),
-                    RelPath = Path.GetFileName(file),
-                    Format = ext.TrimStart('.').ToUpperInvariant()
-                });
+                    def.Name = Path.GetFileNameWithoutExtension(file);
+                    def.Format = ext.TrimStart('.').ToUpperInvariant();
+                    _assetDefs.Add(def);
+                }
+                else
+                    _assetDefs.Add(new AssetDef
+                    {
+                        Name = Path.GetFileNameWithoutExtension(file),
+                        RelPath = rel,
+                        Format = ext.TrimStart('.').ToUpperInvariant()
+                    });
+            }
         }
+        // Defs whose file vanished stay in the library (missing state,
+        // relinkable) instead of silently dropping placements' defs.
+        foreach (var def in old.Values)
+            if (!_assetDefs.Contains(def)
+                && _placedAssets.Any(pa => pa.DefName == def.Name))
+                _assetDefs.Add(def);
         RefreshAssetList();
     }
 
@@ -269,6 +329,7 @@ public partial class Main
         if (_assetInfo != null)
             _assetInfo.Text = $"{_assetDefs.Count} assets in library, {_placedAssets.Count} placed in map.";
         RefreshContentBrowser();
+        RefreshProAssetOptions();
     }
 
     void BuildAssetUi(Control root, Panel top)
@@ -292,7 +353,11 @@ public partial class Main
         MakeButton("Import Model...", new Vector2(16, 112), _assetPanel,
             () => _importDialog.PopupCentered(new Vector2I(900, 560)));
         MakeButton("Rescan Library", new Vector2(170, 112), _assetPanel, ScanAssetLibrary);
-        MakeButton("Close", new Vector2(550, 112), _assetPanel, () => _assetPanel.Visible = false);
+        MakeButton("Asset Manager", new Vector2(310, 112), _assetPanel,
+            () => ToggleAssetManager(true), "Missing/duplicate/batch/relink/dependencies");
+        MakeButton("Configure Pro", new Vector2(452, 112), _assetPanel,
+            () => ToggleConfigurePro(true), "LOD / pivot / material slots / collision");
+        MakeButton("Close", new Vector2(900, 8), _assetPanel, () => _assetPanel.Visible = false);
 
         _assetList = new ItemList { Position = new Vector2(16, 152), Size = new Vector2(608, 176) };
         _assetPanel.AddChild(_assetList);
@@ -370,7 +435,13 @@ public partial class Main
             {
                 var extractDir = Path.Combine(dir, Path.GetFileNameWithoutExtension(path));
                 Directory.CreateDirectory(extractDir);
-                ZipFile.ExtractToDirectory(path, extractDir, true);
+                // Traversal-safe extract: ../, absolute, symlink entries
+                // are rejected, never written outside the library.
+                var (extractedCount, skippedUnsafe) =
+                    ExtractZipSafely(path, extractDir);
+                if (skippedUnsafe > 0)
+                    SetStatus($"ZIP safety: {skippedUnsafe} unsafe entry reject " +
+                              $"(traversal/symlink), {extractedCount} file extract holo.");
                 var model = Directory.GetFiles(extractDir, "*.*", SearchOption.AllDirectories)
                     .FirstOrDefault(f => Path.GetExtension(f).ToLowerInvariant() is ".glb" or ".gltf" or ".obj" or ".fbx");
                 if (model == null) { SetStatus("ZIP e model pawa jay nai."); return; }
@@ -412,6 +483,9 @@ public partial class Main
                         File.Copy(side, Path.Combine(dir, Path.GetFileName(side)), true);
                 }
             ScanAssetLibrary();
+            var importedDef = _assetDefs.FirstOrDefault(
+                d => d.RelPath == Path.GetFileName(dest));
+            if (importedDef != null) StampAssetVersion(importedDef);
             if (_importAsRoadside)
             {
                 _importAsRoadside = false;
@@ -492,24 +566,23 @@ public partial class Main
     PlacedAsset PlaceAsset(AssetDef def, Vector3 pos, float rotY, float scale,
         string texturePath = "", string tintHex = "", float texScale = 0f)
     {
-        var node = LoadAssetNode(def);
-        if (node == null) { SetStatus("Asset load failed: " + def.Name); return null; }
+        var placed = new PlacedAsset
+        {
+            DefName = def.Name, Pos = pos, RotY = rotY, Scale = scale,
+            TexturePath = texturePath ?? "", TintHex = tintHex ?? "", TexScale = texScale
+        };
+        // Phase 4: missing file -> magenta placeholder box (never null),
+        // LOD holders + pivot offset built in.
+        var node = BuildPlacedNode(def, placed);
         node.Position = pos;
         node.RotationDegrees = new Vector3(0, rotY, 0);
         node.Scale = Vector3.One * scale;
-        AddConnectionMarkers(node, def);
+        placed.Node = node;
         _assetsRoot.AddChild(node);
-        var placed = new PlacedAsset
-        {
-            DefName = def.Name, Pos = pos, RotY = rotY, Scale = scale, Node = node,
-            TexturePath = texturePath ?? "", TintHex = tintHex ?? "", TexScale = texScale
-        };
         _placedAssets.Add(placed);
-        if (PlacedHasOwnTex(placed))
-        {
-            var eff = EffectivePlacedTex(placed);
-            ApplyModelTexture(node, eff.Path, eff.Tint, eff.Scale);
-        }
+        FinishPlacedNode(placed);
+        if (placed.IsPlaceholder)
+            SetStatus($"Asset file MISSING: {def.Name} ({def.RelPath}) - placeholder box boslo, Asset Manager theke Relink koro.");
         RefreshAssetList();
         return placed;
     }
@@ -735,6 +808,7 @@ public partial class Main
         _assetSuggest.Text = string.Join("\n", AssetSuggestions(def));
         RefreshPointList(def);
         ShowModelPreview(def);
+        RefreshConfigurePro();
     }
 
     void ComputeAssetStats(AssetDef def)
@@ -817,16 +891,11 @@ public partial class Main
 
     void RefreshPlacedMarkers(AssetDef def)
     {
-        foreach (var placed in _placedAssets.Where(pa => pa.DefName == def.Name && pa.Node != null))
-        {
-            foreach (var child in placed.Node.GetChildren().ToArray())
-                if (child.Name.ToString().StartsWith("EntryPoint") || child.Name.ToString().StartsWith("ExitPoint"))
-                {
-                    placed.Node.RemoveChild(child);
-                    child.QueueFree();
-                }
-            AddConnectionMarkers(placed.Node, def);
-        }
+        // Markers live on the placed outer node (pivot-adjusted), so a
+        // point edit rebuilds the placed node.
+        foreach (var placed in _placedAssets
+                     .Where(pa => pa.DefName == def.Name && pa.Node != null).ToList())
+            RebuildPlacedNode(placed);
     }
 
 
@@ -931,8 +1000,15 @@ public partial class Main
             child.QueueFree();
         }
         _previewModel = LoadAssetNode(def);
-        if (_previewModel == null) return;
+        if (_previewModel == null)
+        {
+            _previewModel = MakePlaceholderNode(def.Name);
+            _previewRoot.AddChild(_previewModel);
+            return;
+        }
         AddConnectionMarkers(_previewModel, def);
+        ApplyMaterialSlots(_previewModel, def);
+        if (_assetCollisionPreview) AddCollisionPreviewBox(_previewModel, def);
         _previewRoot.AddChild(_previewModel);
         UpdatePreviewCamera();
     }

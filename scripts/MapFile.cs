@@ -94,19 +94,45 @@ public partial class Main
                 !string.Equals(h.GetString(), Sha256Hex(mapBytes), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException(".bdmap checksum mismatch - file corrupted.");
         }
-        int extracted = 0;
-        foreach (var entry in zip.Entries.Where(e => e.FullName.StartsWith("assets/")))
+        // ZIP/path-traversal protection: every asset entry must resolve
+        // inside the asset library; ../, absolute and symlink entries
+        // are rejected (counted + logged), never written outside.
+        int extracted = 0, rejected = 0;
+        foreach (var entry in zip.Entries)
         {
-            string rel = entry.FullName["assets/".Length..];
-            if (string.IsNullOrEmpty(rel) || rel.Contains("..")) continue;
-            string dest = Path.Combine(AssetsDir(),
-                rel.Replace('/', Path.DirectorySeparatorChar));
+            string name = entry.FullName.Replace('\\', '/');
+            if (name is "manifest.json" or "map.json") continue;
+            if (!name.StartsWith("assets/"))
+            {
+                if (!name.EndsWith("/")) rejected++;
+                continue;
+            }
+            string rel = name["assets/".Length..];
+            if (string.IsNullOrEmpty(rel)) continue;
+            string dest = SafeZipEntryDest(AssetsDir(), entry);
+            // SafeZipEntryDest checks the full entry name; re-check the
+            // assets-relative destination the same way.
+            if (dest == null || dest == "")
+            {
+                rejected++;
+                continue;
+            }
+            dest = Path.GetFullPath(Path.Combine(AssetsDir(),
+                rel.Replace('/', Path.DirectorySeparatorChar)));
+            if (!PathInside(dest, Path.GetFullPath(AssetsDir())))
+            {
+                rejected++;
+                continue;
+            }
             Directory.CreateDirectory(Path.GetDirectoryName(dest));
             using var s = entry.Open();
             using var outFs = new FileStream(dest, FileMode.Create);
             s.CopyTo(outFs);
             extracted++;
         }
+        if (rejected > 0)
+            Log($"ZIP safety: {rejected} unsafe .bdmap entr" +
+                $"{(rejected == 1 ? "y" : "ies")} rejected (traversal/absolute/symlink)");
         if (extracted > 0) ScanAssetLibrary();
         Log($"Loaded .bdmap pack {path} (assets extracted: {extracted})");
         return Encoding.UTF8.GetString(mapBytes);

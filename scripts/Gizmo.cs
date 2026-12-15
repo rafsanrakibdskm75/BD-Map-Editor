@@ -242,9 +242,9 @@ public partial class Main
     // ------------------------------------------------------------ quick tools
     void BuildQuickTools(Control root)
     {
-        // v2.16.1: drawn icons + tiny label under each (Md: icon must
-        // represent what the tool is for). 16 buttons x 38px fits 720p.
-        var bar = MakePanel(new Rect2(238, 84, 62, 620));
+        // v2.17.0: drawn icons + tiny label under each (Md: icon must
+        // represent what the tool is for). 17 buttons x 38px fits 720p.
+        var bar = MakePanel(new Rect2(238, 84, 62, 658));
         _quickBar = bar;
         root.AddChild(bar);
         var tools = new (string Icon, string Label, string Tip, Action Act, string Tool, string Item)[]
@@ -256,7 +256,7 @@ public partial class Main
             ("road", "Road", "Road item - click ground = node, Enter = finish", () => SetItemType("Road"), null, "Road"),
             ("prefab", "Prefab", "Prefab junction item - click ground = place", () => SetItemType("Prefab"), null, "Prefab"),
             ("patch", "Patch", "Bezier Patch item - deformable ground", () => SetItemType("Bezier Patch"), null, "Bezier Patch"),
-            ("terrain", "Terrain", "Terrain item - road side terrain", () => SetItemType("Terrain"), null, "Terrain"),
+            ("terrain", "Terrain", "Terrain Pro - sculpt/paint heightfield, click ground = place", () => SetItemType("Terrain"), null, "Terrain"),
             ("model", "Model", "Model item - place library model", () => SetItemType("Model"), null, "Model"),
             ("sign", "Sign", "Sign item - editable road sign", () => SetItemType("Sign"), null, "Sign"),
             ("trigger", "Trigger", "Trigger area item", () => SetItemType("Trigger"), null, "Trigger"),
@@ -276,6 +276,7 @@ public partial class Main
             }, null, null),
             ("measure", "Measure", "Measure tool (M) - click points, distance readout", () => ToggleMeasure(), null, null),
             ("bridge", "Bridge", "Bridge Wizard - beam/causeway/arch/suspension", () => _bridgeWizard.Visible = !_bridgeWizard.Visible, null, null),
+            ("hierarchy", "Hierar", "Hierarchy - grouped list, eye/lock/layer, search", () => ToggleHierarchy(), null, null),
         };
         float y = 6;
         foreach (var (icon, label, tip, act, tool, item) in tools)
@@ -319,12 +320,17 @@ public partial class Main
         RebuildRoads();
         RebuildPatches();
         RebuildPrefabs();
+        if (_terrainPanel != null) _terrainPanel.Visible = type == "Terrain";
+        if (type == "Terrain") RefreshTerrainPanel();
+        if (type != "Terrain" && _brushRing != null) _brushRing.Visible = false;
         SetStatus(type switch
         {
+            "Terrain" => "TERRAIN PRO: click ground = place terrain, brush drag = sculpt/paint/hole, Move brush = select/drag terrain.",
             "Road" => "ROAD mode: click ground = node, node click = drag, finished road end = connect, Enter = finish.",
             "Bezier Patch" => "BEZIER PATCH mode: click ground = place patch, yellow point drag = height, center drag = move.",
             "Prefab" => "PREFAB mode: click ground = place junction, center click = drag. Road mode-e red node = connect.",
             "Select" => "SELECT mode: point/object click = select + RGB arrow, drag = move.",
+            "Ramp Connect" => "RAMP CONNECT: main highway click, side select, ramp node click, Enter = preview, Apply = save.",
             _ => "Item type: " + type
         });
     }

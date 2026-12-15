@@ -2,7 +2,7 @@ using Godot;
 using System;
 using System.Collections.Generic;
 
-// v2.16.1: drawn tool icons. Md: "Quick action a icon add kro represent
+// v2.17.0: drawn tool icons. Md: "Quick action a icon add kro represent
 // tools ki use" - unicode symbols (↖ ✛ ═) did not say what a tool does.
 // Every icon is drawn procedurally in C# at runtime (no image files to
 // ship/lose in the exported PCK): shapes are rasterised on a 96x96
@@ -293,6 +293,14 @@ public partial class Main
                 g.Ring(48, 48, 34, 8, IcW);
                 g.Line(V(48, 48), V(48, 26), 9, IcT); g.Line(V(48, 48), V(64, 56), 9, IcT);
                 g.Disc(48, 48, 6, IcY);
+                break;
+            case "hierarchy": // tree: root node + branches + child rows
+                g.Rect(14, 12, 30, 16, IcT);
+                g.Line(V(29, 28), V(29, 78), 7, IcW);
+                g.Line(V(29, 44), V(52, 44), 7, IcW);
+                g.Line(V(29, 64), V(52, 64), 7, IcW);
+                g.Rect(52, 36, 32, 16, IcW);
+                g.Rect(52, 56, 32, 16, IcY);
                 break;
             default: // fallback: teal dot in ring (never blank)
                 g.Ring(48, 48, 30, 8, IcT); g.Disc(48, 48, 10, IcW);

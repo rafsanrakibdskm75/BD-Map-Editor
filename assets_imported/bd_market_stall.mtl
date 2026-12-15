@@ -1,0 +1,17 @@
+newmtl wood
+Kd 0.48 0.35 0.22
+
+newmtl tarp
+Kd 0.2 0.45 0.55
+
+newmtl tarp2
+Kd 0.75 0.35 0.2
+
+newmtl crate
+Kd 0.6 0.45 0.28
+
+newmtl goods
+Kd 0.75 0.55 0.2
+
+newmtl goods2
+Kd 0.35 0.55 0.25

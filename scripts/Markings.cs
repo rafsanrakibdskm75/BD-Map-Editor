@@ -21,6 +21,9 @@ public partial class Main
         public float Width = 7f;    // across road (stripes span)
         public float Length = 3f;   // along road
         public Node3D Node;
+        // v2.17.0 pro: hierarchy flags (persisted in DTO)
+        public bool Hidden, Locked;
+        public string Layer = "Default", GroupId = "";
     }
 
     readonly List<CrossingData> _crossings = new();
@@ -30,30 +33,39 @@ public partial class Main
 
     static Color MarkColor(string name) => name switch
     {
-        "Yellow" => new Color(0.98f, 0.8f, 0.15f),
-        _ => new Color(0.95f, 0.95f, 0.9f),
+        "Yellow" => new Color(0.82f, 0.66f, 0.14f),
+        _ => new Color(0.82f, 0.83f, 0.84f),
     };
 
-    static StandardMaterial3D MarkMat(Color c) => new()
+    // Slightly worn paint: noise shader chips/fades the marking.
+    Material MarkMat(Color c) => ShaderMat(
+        "res://shaders/noise_surface.gdshader",
+        ("base_color", c * 0.8f),
+        ("variation_color", c),
+        ("noise_scale", 0.35f),
+        ("variation_strength", 0.55f),
+        ("roughness_value", 0.9f));
+
+    int RoadLanes(RoadData road)
     {
-        AlbedoColor = c, Roughness = 0.8f,
-        CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-    };
-
-    int RoadLanes(RoadData road) => road.MarkLanes > 0
-        ? Math.Clamp(road.MarkLanes, 1, 8)
-        : Math.Clamp((int)Math.Round(road.Width / 3.5f), 1, 6);
+        if (road.LaneCount > 0) return Math.Clamp(road.LaneCount, 1, 8);
+        if (road.MarkLanes > 0) return Math.Clamp(road.MarkLanes, 1, 8);
+        float lw = road.LaneWidth > 0 ? road.LaneWidth : 3.5f;
+        float carriage = Math.Max(lw, road.Width - 2f * road.ShoulderWidth);
+        return Math.Clamp((int)Math.Round(carriage / lw), 1, 8);
+    }
 
     // Flat ribbon along pts at a side offset; dashOn/dashOff in metres
     // (dashOff 0 = solid). One mesh even for a 5 km dashed line.
-    static ArrayMesh MarkingMesh(List<Vector3> pts, float offset, float width,
-        float y, float dashOn = 0f, float dashOff = 0f)
+    ArrayMesh MarkingMesh(List<Vector3> pts, float offset, float width,
+        float y, float dashOn = 0f, float dashOff = 0f, RoadData road = null)
     {
         var verts = new List<Vector3>();
         var normals = new List<Vector3>();
         var uvs = new List<Vector2>();
         var idx = new List<int>();
         float dist = 0f;
+        var banks = road != null ? RoadBankAngles(road, pts) : null;
         for (int i = 1; i < pts.Count; i++)
         {
             float segLen = pts[i].DistanceTo(pts[i - 1]);
@@ -65,15 +77,13 @@ public partial class Main
             dist += segLen;
             foreach (int j in new[] { i - 1, i })
             {
-                var dir = pts[Math.Min(j + 1, pts.Count - 1)] - pts[Math.Max(j - 1, 0)];
-                dir.Y = 0;
-                dir = dir.Length() > 0.001f ? dir.Normalized() : Vector3.Forward;
-                var side = new Vector3(-dir.Z, 0, dir.X);
-                var c = pts[j] + side * offset + Vector3.Up * y;
-                verts.Add(c - side * width / 2f);
-                verts.Add(c + side * width / 2f);
-                normals.Add(Vector3.Up); normals.Add(Vector3.Up);
-                uvs.Add(Vector2.Zero); uvs.Add(Vector2.One);
+                float bank = banks != null && j < banks.Count ? banks[j] : 0f;
+                verts.Add(RoadPointAt(pts, j, offset - width / 2f, y, bank));
+                verts.Add(RoadPointAt(pts, j, offset + width / 2f, y, bank));
+                var n = RoadNormalAt(pts, j, bank);
+                normals.Add(n); normals.Add(n);
+                float v = dist / 10f;
+                uvs.Add(new Vector2(0, v)); uvs.Add(new Vector2(1, v));
             }
             int a = verts.Count - 4;
             idx.AddRange(new[] { a, a + 1, a + 2, a + 1, a + 3, a + 2 });
@@ -100,6 +110,16 @@ public partial class Main
         float nextAt = Math.Min(interval, 20f);
         float dist = 0f;
         float turn = road.MarkArrows switch { "Left" => -40f, "Right" => 40f, _ => 0f };
+        var banks = RoadBankAngles(road, pts);
+        var laneOffsets = new List<float>();
+        if (road.LaneArrowsPerLane)
+        {
+            int lanes = RoadLanes(road);
+            float lw = EffectiveLaneWidth(road);
+            for (int li = 0; li < lanes; li++)
+                laneOffsets.Add(-lanes * lw / 2f + (li + 0.5f) * lw);
+        }
+        else laneOffsets.Add(0f);
         // arrow polygon (local: x across, z along direction of travel)
         var poly = new[]
         {
@@ -118,16 +138,34 @@ public partial class Main
             dir.Y = 0;
             if (dir.Length() < 0.001f) continue;
             dir = dir.Normalized();
-            float yaw = Mathf.Atan2(dir.X, dir.Z) + Mathf.DegToRad(turn);
-            var basis = Basis.FromEuler(new Vector3(0, yaw, 0));
-            int baseIdx = verts.Count;
-            foreach (var p in poly)
+            var side = new Vector3(-dir.Z, 0, dir.X);
+            float bank = i < banks.Count ? banks[i] : 0f;
+            float bankRad = Mathf.DegToRad(bank);
+            var lateral = side * Mathf.Cos(bankRad) + Vector3.Up * Mathf.Sin(bankRad);
+            var normal = -side * Mathf.Sin(bankRad) + Vector3.Up * Mathf.Cos(bankRad);
+            foreach (float laneOff in laneOffsets)
             {
-                verts.Add(pts[i] + basis * new Vector3(p.X, 0.09f, p.Y));
-                normals.Add(Vector3.Up);
-                uvs.Add(Vector2.Zero);
+                // Left-hand traffic: lanes left of centre travel opposite.
+                float dirSign = road.LaneArrowsPerLane && laneOff < -0.01f ? -1f : 1f;
+                var travel = dir * dirSign;
+                float yawTurn = turn * dirSign;
+                // local arrow axes in world: x=lateral, z=travel (banked)
+                var along = travel * Mathf.Cos(bankRad)
+                    + normal * (Mathf.Sin(bankRad) * 0f);
+                int baseIdx = verts.Count;
+                foreach (var p in poly)
+                {
+                    float alongDist = p.Y;
+                    float across = laneOff + p.X * Mathf.Cos(Mathf.DegToRad(yawTurn))
+                        - alongDist * Mathf.Sin(Mathf.DegToRad(yawTurn)) * dirSign;
+                    float fwd = alongDist * Mathf.Cos(Mathf.DegToRad(yawTurn)) * dirSign
+                        + p.X * Mathf.Sin(Mathf.DegToRad(yawTurn));
+                    verts.Add(pts[i] + lateral * across + dir * fwd + normal * 0.09f);
+                    normals.Add(normal);
+                    uvs.Add(new Vector2(p.X, p.Y));
+                }
+                foreach (int t in tris) idx.Add(baseIdx + t);
             }
-            foreach (int t in tris) idx.Add(baseIdx + t);
             if (verts.Count > 60000) break; // safety cap
         }
         var arrays = new Godot.Collections.Array();
@@ -144,6 +182,12 @@ public partial class Main
     // Called from BuildRoadHolder instead of the old fixed lines.
     void BuildRoadMarkings(Node3D holder, RoadData road, List<Vector3> pts)
     {
+        // Pro entry layer replaces legacy simple settings when present
+        if (road.Markings != null)
+        {
+            BuildMarkingEntries(holder, road, pts);
+            return;
+        }
         void Add(Mesh mesh, Color color)
         {
             if (mesh != null)
@@ -151,32 +195,35 @@ public partial class Main
                     { Mesh = mesh, MaterialOverride = MarkMat(color) });
         }
         float half = road.Width / 2f;
+        int lanes0 = RoadLanes(road);
+        float laneW = EffectiveLaneWidth(road);
+        float carriageHalf = lanes0 * laneW / 2f;
         if (road.MarkEdge)
         {
             var c = MarkColor(road.MarkEdgeColor);
-            Add(MarkingMesh(pts, -(half - 0.35f), 0.18f, 0.07f), c);
-            Add(MarkingMesh(pts, half - 0.35f, 0.18f, 0.07f), c);
+            Add(MarkingMesh(pts, -(carriageHalf - 0.35f), 0.18f, 0.07f, 0, 0, road), c);
+            Add(MarkingMesh(pts, carriageHalf - 0.35f, 0.18f, 0.07f, 0, 0, road), c);
         }
         var centerColor = MarkColor(road.MarkCenterColor);
         switch (road.MarkCenter)
         {
             case "Solid":
-                Add(MarkingMesh(pts, 0f, 0.16f, 0.07f), centerColor);
+                Add(MarkingMesh(pts, 0f, 0.16f, 0.07f, 0, 0, road), centerColor);
                 break;
             case "Dashed":
-                Add(MarkingMesh(pts, 0f, 0.16f, 0.07f, 3f, 3f), centerColor);
+                Add(MarkingMesh(pts, 0f, 0.16f, 0.07f, 3f, 3f, road), centerColor);
                 break;
             case "Double":
-                Add(MarkingMesh(pts, -0.2f, 0.14f, 0.07f), centerColor);
-                Add(MarkingMesh(pts, 0.2f, 0.14f, 0.07f), centerColor);
+                Add(MarkingMesh(pts, -0.2f, 0.14f, 0.07f, 0, 0, road), centerColor);
+                Add(MarkingMesh(pts, 0.2f, 0.14f, 0.07f, 0, 0, road), centerColor);
                 break;
         }
-        int lanes = RoadLanes(road);
+        int lanes = lanes0;
         for (int i = 1; i < lanes; i++)
         {
-            float offset = -half + i * (road.Width / lanes);
+            float offset = -carriageHalf + i * laneW;
             if (Math.Abs(offset) < 0.3f) continue; // center line already there
-            Add(MarkingMesh(pts, offset, 0.14f, 0.07f, 3f, 4.5f),
+            Add(MarkingMesh(pts, offset, 0.14f, 0.07f, 3f, 4.5f, road),
                 MarkColor("White"));
         }
         if (road.MarkArrows is "Straight" or "Left" or "Right")
@@ -246,6 +293,7 @@ public partial class Main
                 Position = new Vector3(x, 0.09f, 0),
             });
         }
+        node.Visible = ItemEditorVisible(SelCrossing(crossing));
         _crossingsRoot.AddChild(node);
         crossing.Node = node;
     }
@@ -356,7 +404,7 @@ public partial class Main
         Select(_markArrowsOpt, road.MarkArrows);
         _markEdgeCheck.ButtonPressed = road.MarkEdge;
         _markStopCheck.ButtonPressed = road.MarkStopLine;
-        _markLanesSpin.Value = road.MarkLanes;
+        _markLanesSpin.Value = road.LaneCount > 0 ? road.LaneCount : road.MarkLanes;
         _markArrowIntervalSpin.Value = road.MarkArrowInterval;
     }
 
@@ -373,11 +421,12 @@ public partial class Main
         PushUndo();
         foreach (var road in targets)
         {
+            road.Markings = null; // legacy panel overrides pro entries
             road.MarkCenter = _markCenterOpt.GetItemText(_markCenterOpt.Selected);
             road.MarkCenterColor = _markCenterColorOpt.GetItemText(_markCenterColorOpt.Selected);
             road.MarkEdge = _markEdgeCheck.ButtonPressed;
             road.MarkEdgeColor = _markEdgeColorOpt.GetItemText(_markEdgeColorOpt.Selected);
-            road.MarkLanes = (int)_markLanesSpin.Value;
+            road.MarkLanes = (int)_markLanesSpin.Value; road.LaneCount = road.MarkLanes; NormalizeRoadWidth(road);
             road.MarkArrows = _markArrowsOpt.GetItemText(_markArrowsOpt.Selected);
             road.MarkArrowInterval = (float)_markArrowIntervalSpin.Value;
             road.MarkStopLine = _markStopCheck.ButtonPressed;

@@ -9,7 +9,7 @@ using System.Text.Json;
 // recovery, help/about, logging, new map.
 public partial class Main
 {
-    public const string AppVersion = "2.16.1";
+    public const string AppVersion = "2.17.0";
     bool _dirty;
     string _currentMapPath = "";
     double _autosaveSeconds = 60;
@@ -29,6 +29,21 @@ public partial class Main
         public float SectorSize { get; set; } = 200f;
         public float GridStep { get; set; } = 5f;
         public bool SnapToGround { get; set; } = false;
+        // v2.17.0 Phase 2 camera
+        public float CameraSpeed { get; set; } = 1f;
+        public bool ShowOriginAxes { get; set; } = true;
+        // v2.17.0 realistic graphics
+        public string ViewMode { get; set; } = "Realistic";
+        public float VegDensity { get; set; } = 1f;
+        public bool ShowDrainage { get; set; } = true;
+        public bool ShowElectricPoles { get; set; } = true;
+        public bool VolumetricFog { get; set; } = false; // anti-cartoon: off default
+        // v2.17.0 MCP security + tutorial
+        public string McpPermission { get; set; } = "Edit";
+        public bool TutorialSeen { get; set; } = false;
+        // v2.17.0 weather presets + reflection probe
+        public string WeatherPreset { get; set; } = "Noon";
+        public bool ReflectionProbe { get; set; } = false;
     }
 
     string SettingsPath => ProjectSettings.GlobalizePath("user://settings.json");
@@ -63,6 +78,21 @@ public partial class Main
             _sectorSize = Mathf.Clamp(s.SectorSize, 50f, 2000f);
             _gridStep = Mathf.Clamp(s.GridStep, 1f, 50f);
             _snapToGround = s.SnapToGround;
+            _camSpeed = Mathf.Clamp(s.CameraSpeed <= 0 ? 1f : s.CameraSpeed, 0.1f, 5f);
+            _showOriginAxes = s.ShowOriginAxes;
+            if (s.ViewMode is "Realistic" or "Editing" or "Debug")
+                _viewMode = s.ViewMode;
+            _vegDensityFactor = Mathf.Clamp(
+                s.VegDensity <= 0 ? 1f : s.VegDensity, 0.2f, 2.5f);
+            _showDrainage = s.ShowDrainage;
+            _showElectricPoles = s.ShowElectricPoles;
+            _volumetricFog = s.VolumetricFog;
+            _mcpPermission = s.McpPermission is "ReadOnly" or "Full"
+                ? s.McpPermission : "Edit";
+            _tutorialSeen = s.TutorialSeen;
+            _weatherPreset = WeatherDefs.ContainsKey(s.WeatherPreset ?? "")
+                ? s.WeatherPreset : "Noon";
+            _reflectionProbeEnabled = s.ReflectionProbe;
         }
         catch (Exception ex) { Log("Settings load failed: " + ex.Message); }
     }
@@ -83,7 +113,18 @@ public partial class Main
                 ShowPerfHud = _showPerfHud,
                 SectorSize = _sectorSize,
                 GridStep = _gridStep,
-                SnapToGround = _snapToGround
+                SnapToGround = _snapToGround,
+                CameraSpeed = _camSpeed,
+                ShowOriginAxes = _showOriginAxes,
+                ViewMode = _viewMode,
+                VegDensity = _vegDensityFactor,
+                ShowDrainage = _showDrainage,
+                ShowElectricPoles = _showElectricPoles,
+                VolumetricFog = _volumetricFog,
+                McpPermission = _mcpPermission,
+                TutorialSeen = _tutorialSeen,
+                WeatherPreset = _weatherPreset,
+                ReflectionProbe = _reflectionProbeEnabled
             };
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(s,
                 new JsonSerializerOptions { WriteIndented = true }));
@@ -102,6 +143,8 @@ public partial class Main
     void MarkDirty()
     {
         _dirty = true;
+        Breadcrumb("edit");
+        MarkHierarchyDirty();
         UpdateTitle();
     }
 
@@ -131,15 +174,22 @@ public partial class Main
         MakeButton("Update", new Vector2(1428, 38), top, () => CheckForUpdates(true), "Check for updates", "update");
         UpdateTitle();
         Log($"BD Map Editor v{AppVersion} started");
-        // Crash/autosave recovery (skipped in self-test runs)
+        // Crash/autosave recovery (skipped in self-test runs).
+        // Session lock left behind = previous session crashed; the
+        // dialog says so and crash.log has the last-action breadcrumb.
         bool selfTest = OS.GetCmdlineUserArgs().Any(a => a == "--self-test");
         if (!selfTest && File.Exists(AutosavePath) &&
             new FileInfo(AutosavePath).Length > 100)
         {
             var dlg = new ConfirmationDialog
             {
-                Title = "Recover autosave?",
-                DialogText = "An autosaved map was found from a previous session.\n" +
+                Title = _previousSessionCrashed
+                    ? "Crash recovery - autosave pawa geche"
+                    : "Recover autosave?",
+                DialogText = (_previousSessionCrashed
+                        ? "Ager session thikmoto bondho hoy nai (crash/kill).\n" +
+                          "Details: user://crash.log\n"
+                        : "An autosaved map was found from a previous session.\n") +
                              "Recover it? (Your current demo map will be replaced;\n" +
                              "Undo can bring it back.)",
                 OkButtonText = "Recover",
@@ -172,7 +222,7 @@ public partial class Main
     {
         if (what == NotificationWMCloseRequest)
         {
-            if (!_dirty) { SaveSettings(); GetTree().Quit(); return; }
+            if (!_dirty) { SaveSettings(); MarkSessionClean(); GetTree().Quit(); return; }
             var dlg = new ConfirmationDialog
             {
                 Title = "Unsaved changes",
@@ -182,7 +232,7 @@ public partial class Main
             };
             dlg.Theme = _uiTheme;
             AddChild(dlg);
-            dlg.Confirmed += () => { SaveSettings(); GetTree().Quit(); };
+            dlg.Confirmed += () => { SaveSettings(); MarkSessionClean(); GetTree().Quit(); };
             dlg.PopupCentered(new Vector2I(480, 200));
         }
     }
@@ -214,6 +264,8 @@ public partial class Main
         _signs.Clear(); _triggers.Clear(); _placedAssets.Clear();
         _currentRoad = null; _currentPrefab = null; _currentPatch = null;
         _selected = null; _selectedAsset = null; _selectedSign = null; _selectedTrigger = null;
+        ClearMultiSelection(silent: true);
+        MarkHierarchyDirty();
         RebuildRoads(); RebuildPatches(); RebuildPrefabs(); RefreshProps();
         _currentMapPath = "";
         _dirty = false;
@@ -278,6 +330,20 @@ public partial class Main
                    "Camera-r baire sector hide, fire ashle abar load -\n" +
                    "full country map-o low-end PC-te smooth."
         });
+        var camSpeedLabel = new Label
+        {
+            Text = $"Camera speed: {_camSpeed:0.0}x (Shift = fast x3, Alt = slow x0.3)"
+        };
+        vb.AddChild(camSpeedLabel);
+        var camSpeedSlider = new HSlider
+        {
+            MinValue = 0.1, MaxValue = 5, Step = 0.1, Value = _camSpeed,
+            CustomMinimumSize = new Vector2(420, 28)
+        };
+        camSpeedSlider.ValueChanged += v =>
+            camSpeedLabel.Text =
+                $"Camera speed: {v:0.0}x (Shift = fast x3, Alt = slow x0.3)";
+        vb.AddChild(camSpeedSlider);
         var mcpCheck = new CheckBox
         {
             Text = $"AI / MCP Bridge (127.0.0.1:{McpPort}) - jekono AI map banate parbe",
@@ -295,6 +361,7 @@ public partial class Main
         AddChild(dlg);
         dlg.Confirmed += () =>
         {
+            _camSpeed = Mathf.Clamp((float)camSpeedSlider.Value, 0.1f, 5f);
             _gridSnap = (float)grid.Value;
             _rotationSnap = (float)rot.Value;
             _autosaveSeconds = auto.Value;
@@ -337,7 +404,12 @@ public partial class Main
                 "Settings: Quality Low/Medium/High + streaming radius\n" +
                 "Window: AI / MCP Bridge - Claude/Cursor/VS Code diye\n" +
                 "  map banano jay (mcp/README.md)\n" +
-                "Ctrl+C/V copy/paste model, M measure, 1/2/3 camera\n" +
+                "Shift+click multi-select, drag empty = box-select,\n" +
+                "  Ctrl+G group, Ctrl+Shift+G ungroup, Window > Hierarchy\n" +
+                "  (eye/lock/layer), Selection menu = align/distribute\n" +
+                "F focus, O orthographic, Alt+1/2/3/4 top/front/side/\n" +
+                "  bottom, camera speed Settings-e (Shift fast, Alt slow)\n" +
+                "Ctrl+C/V copy/paste (onno map-eo), M measure, 1/2/3 camera\n" +
                 "  bookmark (Ctrl+1/2/3 save), Map > Statistics /\n" +
                 "  Export Current Sector. Sector size Settings-e.\n" +
                 "Autosave + .bak backup = 0 loss. Full guide: USER-MANUAL.md"
@@ -349,19 +421,52 @@ public partial class Main
 
     void ShowAbout()
     {
-        var dlg = new AcceptDialog
+        var dlg = new AcceptDialog { Title = "About BD Map Editor" };
+        var vbox = new VBoxContainer();
+        vbox.AddThemeConstantOverride("separation", 10);
+        var logoTex = GD.Load<Texture2D>("res://logo.png");
+        if (logoTex != null)
+            vbox.AddChild(new TextureRect
+            {
+                Name = "AboutLogo",
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                Texture = logoTex,
+                CustomMinimumSize = new Vector2(500, 333),
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered
+            });
+        vbox.AddChild(new Label
         {
-            Title = "About BD Map Editor",
-            DialogText =
+            Text =
                 $"BD Map Editor v{AppVersion}\n" +
                 "ETS2-style map editor - roads, junctions, terrain,\n" +
                 "bezier patches, bridges, signs, triggers, model import.\n\n" +
                 "Made for Md / BD Map Studio.\n" +
                 "Clean-room software: no SCS/ETS2 code or assets.\n" +
-                "Map format: .bdmap (JSON) + GLB export."
+                "Map format: .bdmap (packed) + GLB/OBJ/Unity/Unreal/Godot export.\n" +
+                "Build Roads. Create Worlds. Export Anywhere."
+        });
+        var btnRow = new HBoxContainer();
+        var licBtn = new Button { Text = "Licenses / Third-Party" };
+        licBtn.Pressed += ShowLicenses;
+        btnRow.AddChild(licBtn);
+        var rollbackBtn = new Button
+        {
+            Text = UpdateBackupExists()
+                ? "Rollback to Previous Version"
+                : "Rollback (no backup yet)",
+            Disabled = !UpdateBackupExists(),
+            TooltipText = "Update install-er age ager version backup rakha hoy; " +
+                          "problem hole ekhane theke ferot jaoa jabe.",
         };
-            dlg.Theme = _uiTheme;
+        rollbackBtn.Pressed += () => { dlg.Hide(); StartRollback(); };
+        btnRow.AddChild(rollbackBtn);
+        var tutBtn = new Button { Text = "Tutorial" };
+        tutBtn.Pressed += () => { dlg.Hide(); ShowTutorial(); };
+        btnRow.AddChild(tutBtn);
+        vbox.AddChild(btnRow);
+        dlg.AddChild(vbox);
+        dlg.Theme = _uiTheme;
         AddChild(dlg);
-        dlg.PopupCentered(new Vector2I(520, 340));
+        dlg.PopupCentered(new Vector2I(600, 640));
     }
 }

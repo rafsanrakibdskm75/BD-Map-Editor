@@ -1,0 +1,17 @@
+newmtl brick
+Kd 0.55 0.3 0.22
+
+newmtl plaster
+Kd 0.78 0.72 0.62
+
+newmtl roof
+Kd 0.42 0.24 0.18
+
+newmtl glass
+Kd 0.16 0.24 0.3
+
+newmtl door
+Kd 0.32 0.2 0.12
+
+newmtl wood
+Kd 0.45 0.32 0.2

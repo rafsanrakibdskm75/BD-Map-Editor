@@ -11,7 +11,7 @@ using Environment = Godot.Environment;
 // presets, properties, node drag). ETS2-style, editor only.
 public partial class Main : Node3D
 {
-    static readonly string[] ItemTypes = { "Select", "Road", "Prefab", "Bezier Patch", "Terrain", "Model", "Sign", "Trigger", "Water" };
+    static readonly string[] ItemTypes = { "Select", "Road", "Prefab", "Bezier Patch", "Terrain", "Model", "Sign", "Trigger", "Water", "Ramp Connect" };
     static readonly string[] Tools = { "Select", "Move", "Rotate", "Scale" };
     static readonly (string Name, float Width)[] RoadPresets =
     {
@@ -49,23 +49,34 @@ public partial class Main : Node3D
         if (!string.IsNullOrEmpty(customTex)) tex = LoadUserTexture(customTex);
         if (tex == null && string.IsNullOrEmpty(customTex))
             tex = PresetSurfaceTexture(surface);
-        if (tex == null) // Asphalt = procedural noise shader (tint multiplies)
+        if (tex == null)
         {
-            var baseCol = new Color(0.11f, 0.11f, 0.13f) * tint / 0.92f;
-            var varCol = new Color(0.22f, 0.22f, 0.25f) * tint / 0.92f;
-            return NoiseMat(baseCol, varCol, 0.9f, 0.5f);
+            // Realistic procedural surfaces (no texture file needed).
+            var t = tint / 0.92f;
+            if (surface == "Concrete") return ConcreteMat(t);
+            if (surface == "Dirt") return TerrainMat("Soil", tintHex);
+            return AsphaltMat(t); // Asphalt + fallback
         }
-        return new StandardMaterial3D
-        {
-            AlbedoTexture = tex, AlbedoColor = tint, Roughness = 0.95f,
-            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
-            Uv1Scale = new Vector3(Mathf.Max(1f, width / 8f) * scale, scale, 1f),
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled
-        };
+        var preset = MaterialLibrary.TryGetValue(surface, out var pr)
+            ? pr : MaterialLibrary["Asphalt"];
+        return PbrMat(preset, customTex, tint, scale, width, tex);
     }
 
-    Material RoadSurfaceMat(RoadData road) =>
-        SurfaceMat(road.Surface, road.CustomTexture, road.TintHex, road.TexScale, road.Width);
+    Material RoadSurfaceMat(RoadData road)
+    {
+        string tint = road.TintHex;
+        if (road.Wetness > 0.01f || Math.Abs(road.WornAmount - 0.25f) > 0.01f)
+        {
+            var c = ParseTint(tint, new Color(0.92f, 0.92f, 0.92f));
+            c = c.Lerp(new Color(0.55f, 0.53f, 0.5f),
+                Mathf.Clamp((road.WornAmount - 0.25f) * 0.5f, 0f, 0.4f));
+            c = c.Lerp(new Color(0.16f, 0.17f, 0.19f),
+                Mathf.Clamp(road.Wetness, 0f, 1f) * 0.55f);
+            tint = TintHex(c);
+        }
+        return SurfaceMat(road.Surface, road.CustomTexture, tint,
+            road.TexScale, road.Width);
+    }
 
     public class RoadData
     {
@@ -106,6 +117,36 @@ public partial class Main : Node3D
         public string MarkArrows = "None"; // None/Straight/Left/Right
         public float MarkArrowInterval = 50f;
         public bool MarkStopLine = true;
+        // v2.17.0 Phase 3 road-pro (defaults = old .bdmap unchanged)
+        public int LaneCount = 0; // 0 auto; MarkLanes kept as legacy mirror
+        public float LaneWidth = 3.5f;
+        public float ShoulderWidth = 0f;
+        public bool WidthFromLanes = false;
+        public bool LaneArrowsPerLane = false;
+        public float BankAngleDeg = 0f;
+        public bool AutoBank = false;
+        // v2.17.0 pro: hierarchy flags (persisted in DTO)
+        public bool Hidden, Locked;
+        public string Layer = "Default", GroupId = "";
+        // v2.17.0 Marking/Roadside Pro: separate editable layers.
+        // null = legacy simple Mark* settings (old .bdmap identical).
+        public List<MarkingEntry> Markings;
+        public List<RoadsideEntry> Roadside;
+        // v2.17.0 Road Type & Lane Type Pro: classification is
+        // separate from geometry; Lanes null = legacy lane settings.
+        public string RoadClass = "";
+        public string LaneConfig = "";
+        public bool Divided;
+        public float MedianWidth;
+        public bool MedianBarrier;
+        public List<LaneDef> Lanes;
+        public float ShoulderLeft = -1f, ShoulderRight = -1f; // -1 = ShoulderWidth
+        public float CurbWidth, DrainageWidth, CyclePathWidth, BusBayWidth;
+        public float[] NodeWidthScales; // variable width along spline
+        // v2.17.0 Road Pro tools (defaults = old .bdmap unchanged)
+        public float WornAmount = 0.25f, Wetness = 0f;
+        public float EmbankmentHeight = 0f, CutSlope = 1.5f, FillSlope = 2f;
+        public float TaperStart = 1f, TaperEnd = 1f; // transient junction taper
     }
 
     public class PatchData
@@ -120,6 +161,9 @@ public partial class Main : Node3D
         public float VegetationDensity = 40f;
         public int Tessellation = 20;
         public float NoisePower = 0f;
+        // v2.17.0 pro: hierarchy flags (persisted in DTO)
+        public bool Hidden, Locked;
+        public string Layer = "Default", GroupId = "";
     }
 
     public class PrefabData
@@ -134,6 +178,10 @@ public partial class Main : Node3D
         public string Surface = "Asphalt";
         public string CustomTexture = "", TintHex = "";
         public float TexScale = 1f;
+        public bool IntersectionMarkings = true; // auto zebra/stop/arrow
+        // v2.17.0 pro: hierarchy flags (persisted in DTO)
+        public bool Hidden, Locked;
+        public string Layer = "Default", GroupId = "";
     }
 
     Camera3D _camera;
@@ -184,6 +232,7 @@ public partial class Main : Node3D
     public override void _Ready()
     {
         LoadSettings();
+        InitSessionGuard(); // crash detection (session.lock + crash.log)
         BuildWorld();
         BuildDemoObjects();
         BuildDemoRoad();
@@ -222,10 +271,90 @@ public partial class Main : Node3D
                     RefreshConfigure();
                 }
             }
+            else if (arg == "--show-mcp-console")
+                CallDeferred(nameof(ShowMcpConsoleDemo));
+            else if (arg.StartsWith("--view="))
+                CallDeferred(nameof(SetViewMode), arg["--view=".Length..], false);
+            else if (arg == "--show-terrain")
+                CallDeferred(nameof(ShowTerrainDemo));
+            else if (arg == "--show-asset-manager")
+                CallDeferred(nameof(ShowAssetManagerDemo));
+            else if (arg == "--show-about")
+                CallDeferred(nameof(ShowAbout));
+            else if (arg == "--show-validator")
+                CallDeferred(nameof(ShowValidatorDemo));
+            else if (arg == "--show-tutorial")
+                CallDeferred(nameof(ShowTutorial));
+            else if (arg == "--show-mcp-security")
+                CallDeferred(nameof(ShowMcpConsoleDemo));
+            else if (arg == "--show-roadpro")
+                CallDeferred(nameof(ShowRoadProDemo));
+            else if (arg == "--show-road-pro-tools")
+                CallDeferred(nameof(ShowRoadProToolsDemo));
+            else if (arg == "--show-hierarchy")
+                CallDeferred(nameof(ShowHierarchyDemo));
             else if (arg == "--demo-move")
                 CallDeferred(nameof(DemoMoveSelect));
             else if (arg == "--demo-texture")
                 CallDeferred(nameof(ApplyDemoTexture));
+            else if (arg.StartsWith("--weather="))
+                CallDeferred(nameof(ApplyWeatherPreset),
+                    arg["--weather=".Length..], false);
+            else if (arg == "--show-markings")
+                CallDeferred(nameof(ShowMarkingsDemo));
+            else if (arg == "--show-roadside")
+                CallDeferred(nameof(ShowRoadsideDemo));
+            else if (arg == "--show-national")
+                CallDeferred(nameof(ShowNationalDemo));
+            else if (arg == "--show-bridge-detail")
+                CallDeferred(nameof(ShowBridgeDetail));
+            else if (arg == "--show-sign-templates")
+                CallDeferred(nameof(ShowSignTemplatesDemo));
+            else if (arg == "--show-paint-scatter")
+                CallDeferred(nameof(ShowPaintScatterDemo));
+            else if (arg == "--show-road-config")
+                CallDeferred(nameof(ShowRoadConfigDemo));
+            else if (arg == "--show-cross-section")
+                CallDeferred(nameof(ShowCrossSectionDemo));
+            else if (arg == "--show-building-row")
+                CallDeferred(nameof(ShowBuildingRowDemo));
+            else if (arg == "--show-accel-merge")
+                CallDeferred(nameof(ShowAccelMergeDemo));
+            else if (arg == "--show-interchange")
+                CallDeferred(nameof(ShowInterchangeDemo));
+            else if (arg == "--show-cloverleaf-fixed")
+                CallDeferred(nameof(ShowCloverleafFixedDemo));
+            else if (arg == "--show-cloverleaf-bridge")
+                CallDeferred(nameof(ShowCloverleafBridgeDemo));
+            else if (arg == "--show-accel-fixed")
+                CallDeferred(nameof(ShowAccelFixedDemo));
+            else if (arg == "--show-connections-panel")
+                CallDeferred(nameof(ShowConnectionsPanelDemo));
+            else if (arg == "--show-ramp-connect")
+                CallDeferred(nameof(ShowRampConnectDemo));
+            else if (arg == "--show-gore-chevron")
+                CallDeferred(nameof(ShowGoreChevronDemo));
+            else if (arg == "--show-marking-tabs")
+                CallDeferred(nameof(ShowMarkingTabsDemo));
+            else if (arg.StartsWith("--show-merge-stage="))
+                CallDeferred(nameof(ShowMergeStage),
+                    arg["--show-merge-stage=".Length..]);
+            else if (arg.StartsWith("--screenshot-after="))
+            {
+                string shotPath = arg["--screenshot-after=".Length..];
+                GetTree().CreateTimer(2.5).Timeout += () =>
+                {
+                    var img = GetViewport().GetTexture()?.GetImage();
+                    if (img != null) img.SavePng(shotPath);
+                    GD.Print("SCREENSHOT " + shotPath);
+                    GetTree().Quit(0);
+                };
+            }
+            else if (arg == "--check-interchange-endpoints")
+                CallDeferred(nameof(CheckInterchangeEndpoints));
+            else if (arg.StartsWith("--show-testscene="))
+                CallDeferred(nameof(ShowTestScene),
+                    arg["--show-testscene=".Length..]);
             else if (arg.StartsWith("--export-test="))
                 CallDeferred(nameof(ExportGlb), arg["--export-test=".Length..]);
         UpdateCamera();
@@ -237,6 +366,7 @@ public partial class Main : Node3D
                   (_mcpListening ? ", MCP on." : "."));
         if (!OS.GetCmdlineUserArgs().Contains("--self-test"))
             GetTree().CreateTimer(3.0).Timeout += () => CheckForUpdates(false);
+        CallDeferred(nameof(MaybeShowFirstLaunchTutorial));
     }
 
     // Screenshot/demo: select a road node with Move tool so the RGB
@@ -262,46 +392,17 @@ public partial class Main : Node3D
     void BuildWorld()
     {
         var env = new WorldEnvironment();
-        var skyMat = new ProceduralSkyMaterial
-        {
-            SkyTopColor = new Color(0.25f, 0.5f, 0.85f),
-            SkyHorizonColor = new Color(0.75f, 0.85f, 0.95f),
-            GroundBottomColor = new Color(0.2f, 0.28f, 0.18f),
-            GroundHorizonColor = new Color(0.7f, 0.8f, 0.85f),
-            SunAngleMax = 25f
-        };
-        var e = new Environment
-        {
-            BackgroundMode = Environment.BGMode.Sky,
-            Sky = new Sky { SkyMaterial = skyMat },
-            AmbientLightSource = Environment.AmbientSource.Sky,
-            AmbientLightEnergy = 0.5f,
-            ReflectedLightSource = Environment.ReflectionSource.Sky,
-            TonemapMode = Environment.ToneMapper.Filmic,
-            TonemapExposure = 0.9f,
-            SsaoEnabled = true,
-            SsaoRadius = 1.2f,
-            SsaoIntensity = 1.4f,
-            GlowEnabled = true,
-            GlowIntensity = 0.35f,
-            GlowStrength = 0.7f,
-            AdjustmentEnabled = true,
-            AdjustmentBrightness = 0.98f,
-            AdjustmentContrast = 1.06f,
-            AdjustmentSaturation = 1.08f,
-            FogEnabled = true,
-            FogLightColor = new Color(0.75f, 0.85f, 0.95f),
-            FogDensity = 0.0005f
-        };
+        var e = new Environment();
+        SetupRealisticEnvironment(e); // natural sky/sun/ACES/haze (Realistic.cs)
         env.Environment = e;
         _env = e;
         AddChild(env);
 
         var sun = new DirectionalLight3D
         {
-            RotationDegrees = new Vector3(-52, -38, 0),
+            RotationDegrees = new Vector3(-48, -38, 0),
             ShadowEnabled = true,
-            LightEnergy = 1.1f,
+            LightEnergy = 1.18f,
             LightColor = new Color(1f, 0.96f, 0.88f),
             DirectionalShadowMaxDistance = 400f,
             ShadowBlur = 1.4f
@@ -324,8 +425,8 @@ public partial class Main : Node3D
         BuildGrid();
         var ground = new MeshInstance3D
         {
-            Mesh = new PlaneMesh { Size = new Vector2(600, 600), SubdivideWidth = 64, SubdivideDepth = 64 },
-            MaterialOverride = NoiseMat(new Color(0.24f, 0.42f, 0.2f), new Color(0.34f, 0.52f, 0.24f), 0.55f, 0.55f),
+            Mesh = new PlaneMesh { Size = new Vector2(2400, 2400), SubdivideWidth = 48, SubdivideDepth = 48 },
+            MaterialOverride = TerrainMat("Grass", ""),
             Position = new Vector3(0, -0.01f, 0)
         };
         _groundNode = ground;
@@ -369,17 +470,19 @@ public partial class Main : Node3D
             float d = ScreenDist(p, mouse);
             if (d < bestD) { bestD = d; found = p; }
         }
-        foreach (var r in _roads) foreach (var n in r.Nodes) Consider(n + Vector3.Up * 0.4f);
+        foreach (var r in _roads) { if (r.Hidden || r.Locked) continue; foreach (var n in r.Nodes) Consider(n + Vector3.Up * 0.4f); }
         foreach (var pf in _prefabs)
         {
+            if (pf.Hidden || pf.Locked) continue;
             Consider(pf.Center + Vector3.Up * 0.8f);
             foreach (var e in PrefabArmEnds(pf)) Consider(e + Vector3.Up * 0.4f);
         }
-        foreach (var pa in _patches) for (int i = 0; i < 9; i++) Consider(PatchPointWorld(pa, i) + Vector3.Up * 0.3f);
-        foreach (var a in _placedAssets) Consider(a.Pos + Vector3.Up * 2f);
-        foreach (var s in _signs) Consider(s.Pos + Vector3.Up * 3f);
-        foreach (var t in _triggers) Consider(t.Pos + Vector3.Up * 4f);
-        foreach (var w in _waters) Consider(w.Pos + Vector3.Up * 1f);
+        foreach (var pa in _patches) { if (pa.Hidden || pa.Locked) continue; for (int i = 0; i < 9; i++) Consider(PatchPointWorld(pa, i) + Vector3.Up * 0.3f); }
+        foreach (var a in _placedAssets) if (!a.Hidden && !a.Locked) Consider(a.Pos + Vector3.Up * 2f);
+        foreach (var s in _signs) if (!s.Hidden && !s.Locked) Consider(s.Pos + Vector3.Up * 3f);
+        foreach (var t in _triggers) if (!t.Hidden && !t.Locked) Consider(t.Pos + Vector3.Up * 4f);
+        foreach (var w in _waters) if (!w.Hidden && !w.Locked) Consider(w.Pos + Vector3.Up * 1f);
+        foreach (var t in _terrains) if (!t.Hidden && !t.Locked) Consider(t.Center + Vector3.Up * 1f);
         best = found;
         return bestD < PointPickPx;
     }
@@ -388,7 +491,7 @@ public partial class Main : Node3D
     {
         if (_hoverMarker == null) return;
         bool hit = TryHoverPoint(mouse, out var p);
-        _hoverMarker.Visible = hit;
+        _hoverMarker.Visible = hit && _viewMode != "Realistic";
         if (hit)
         {
             _hoverMarker.GlobalPosition = p;
@@ -495,26 +598,32 @@ public partial class Main : Node3D
         return pts;
     }
 
-    static ArrayMesh RibbonMesh(List<Vector3> pts, float width, float y, float centerOffset = 0f)
+    // UV contract (Phase 3 verified): u 0..1 across carriageway,
+    // v = travelled distance / 10 m along spline. SurfaceMat repeats u
+    // by width/8 * TexScale and v by TexScale, so texture density stays
+    // roughly constant on wide/long roads. Markings use the same v.
+    ArrayMesh RibbonMesh(List<Vector3> pts, float width, float y,
+        float centerOffset = 0f, RoadData road = null)
     {
         var verts = new List<Vector3>(); var normals = new List<Vector3>();
         var uvs = new List<Vector2>(); var idx = new List<int>();
+        var banks = road != null ? RoadBankAngles(road, pts) : null;
         float dist = 0f;
         for (int i = 0; i < pts.Count; i++)
         {
-            var dir = (pts[Math.Min(i + 1, pts.Count - 1)] - pts[Math.Max(i - 1, 0)]);
-            dir.Y = 0; dir = dir.Length() > 0.001f ? dir.Normalized() : Vector3.Forward;
-            var side = new Vector3(-dir.Z, 0, dir.X);
             if (i > 0) dist += pts[i].DistanceTo(pts[i - 1]);
-            var c = pts[i] + side * centerOffset;
-            verts.Add(c - side * width / 2f + Vector3.Up * y);
-            verts.Add(c + side * width / 2f + Vector3.Up * y);
-            normals.Add(Vector3.Up); normals.Add(Vector3.Up);
+            float bank = banks != null && i < banks.Count ? banks[i] : 0f;
+            float wScale = RoadWidthScaleAt(road, i, pts.Count);
+            float hw = width * wScale / 2f;
+            verts.Add(RoadPointAt(pts, i, centerOffset * wScale - hw, y, bank));
+            verts.Add(RoadPointAt(pts, i, centerOffset * wScale + hw, y, bank));
+            var n = RoadNormalAt(pts, i, bank);
+            normals.Add(n); normals.Add(n);
             uvs.Add(new Vector2(0, dist / 10f)); uvs.Add(new Vector2(1, dist / 10f));
             if (i > 0)
             {
                 int a = (i - 1) * 2;
-                idx.AddRange(new[] { a, a + 2, a + 1, a + 1, a + 2, a + 3 }); // winding up (lit texture)
+                idx.AddRange(new[] { a, a + 2, a + 1, a + 1, a + 2, a + 3 });
             }
         }
         var arrays = new Godot.Collections.Array();
@@ -531,7 +640,8 @@ public partial class Main : Node3D
     void RebuildRoads()
     {
         foreach (var c in _roadsRoot.GetChildren()) { _roadsRoot.RemoveChild(c); c.Free(); }
-        foreach (var road in _roads) _roadsRoot.AddChild(BuildRoadHolder(road));
+        foreach (var road in _roads) { var h = BuildRoadHolder(road); h.Visible = ItemEditorVisible(SelRoad(road)); _roadsRoot.AddChild(h); }
+        RebuildConnections(); // connection geometry follows road edits
         UpdateRoadInfo();
         UpdateStreaming(true);
     }
@@ -547,15 +657,25 @@ public partial class Main : Node3D
         var pts = SampleSpline(road.Nodes);
         if (pts.Count >= 2)
         {
-            holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, road.Width, 0.05f), MaterialOverride = RoadSurfaceMat(road) });
+            NormalizeRoadWidth(road);
+            ComputeJunctionTaper(road);
+            holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, road.Width, 0.05f, 0f, road), MaterialOverride = RoadSurfaceMat(road) });
+            BuildCrossSectionExtras(holder, road, pts);
+            BuildJunctionPatches(holder, road, pts);
             BuildRoadMarkings(holder, road, pts);
+            BuildRoadsideInfra(holder, road, pts);
             BuildRoadSides(holder, road, pts);
+            BuildRoadEdgeDirt(holder, road, pts);
+            BuildDrainage(holder, road, pts);
+            BuildElectricPoles(holder, road, pts);
         }
         bool active = road == _currentRoad && _itemType == "Road";
         for (int i = 0; i < road.Nodes.Count; i++)
         {
             var node = new MeshInstance3D
             {
+                Name = "EditorMarker",
+                Visible = _viewMode != "Realistic",
                 Mesh = new SphereMesh { Radius = active ? 0.75f : 0.55f, Height = active ? 1.5f : 1.1f },
                 MaterialOverride = new StandardMaterial3D
                 {
@@ -592,7 +712,7 @@ public partial class Main : Node3D
         if (_roadInfo == null) return;
         _roadInfo.Text = _currentRoad == null
             ? "No road selected"
-            : $"{_currentRoad.Name}\nWidth: {_currentRoad.Width:0.0} m\nNodes: {_currentRoad.Nodes.Count}\nLength: {RoadLength(_currentRoad):0} m";
+            : $"{_currentRoad.Name}\nWidth: {_currentRoad.Width:0.0} m\nNodes: {_currentRoad.Nodes.Count}\nLength: {RoadLength(_currentRoad):0} m\n{RoadGradeText(_currentRoad)}";
     }
 
     void NewRoad()
@@ -623,20 +743,21 @@ public partial class Main : Node3D
 
 
     // ------------------------------------------------------------ Part 3: road sides
-    static ArrayMesh SideRibbon(List<Vector3> pts, float innerOff, float outerOff, float innerY, float outerY)
+    ArrayMesh SideRibbon(List<Vector3> pts, float innerOff, float outerOff,
+        float innerY, float outerY, RoadData road = null)
     {
         var verts = new List<Vector3>(); var normals = new List<Vector3>();
         var uvs = new List<Vector2>(); var idx = new List<int>();
+        var banks = road != null ? RoadBankAngles(road, pts) : null;
         float dist = 0f;
         for (int i = 0; i < pts.Count; i++)
         {
-            var dir = pts[Math.Min(i + 1, pts.Count - 1)] - pts[Math.Max(i - 1, 0)];
-            dir.Y = 0; dir = dir.Length() > 0.001f ? dir.Normalized() : Vector3.Forward;
-            var side = new Vector3(-dir.Z, 0, dir.X);
             if (i > 0) dist += pts[i].DistanceTo(pts[i - 1]);
-            verts.Add(pts[i] + side * innerOff + Vector3.Up * innerY);
-            verts.Add(pts[i] + side * outerOff + Vector3.Up * outerY);
-            normals.Add(Vector3.Up); normals.Add(Vector3.Up);
+            float bank = banks != null && i < banks.Count ? banks[i] : 0f;
+            verts.Add(RoadPointAt(pts, i, innerOff, innerY, bank));
+            verts.Add(RoadPointAt(pts, i, outerOff, outerY, bank));
+            var n = RoadNormalAt(pts, i, bank);
+            normals.Add(n); normals.Add(n);
             uvs.Add(new Vector2(0, dist / 10f)); uvs.Add(new Vector2(1, dist / 10f));
             if (i > 0) { int a = (i - 1) * 2; idx.AddRange(new[] { a, a + 1, a + 2, a + 1, a + 3, a + 2 }); }
         }
@@ -654,7 +775,7 @@ public partial class Main : Node3D
     void BuildRoadSides(Node3D holder, RoadData road, List<Vector3> pts)
     {
         BuildSideObjects(holder, road, pts);
-        if (road.Bridge) { BuildBridgeStructure(holder, road, pts); BuildBridgeTypeExtras(holder, road, pts); BuildDivider(holder, road, pts); if (road.Railing) BuildRailing(holder, road, pts); return; }
+        if (road.Bridge) { BuildBridgeStructure(holder, road, pts); BuildBridgeStructuralDetail(holder, road, pts); BuildBridgeTypeExtras(holder, road, pts); BuildDivider(holder, road, pts); if (road.Railing) BuildRailing(holder, road, pts); return; }
         float half = road.Width / 2f;
         float outerY = road.TerrainProfile switch { "Hill" => 3.5f, "Down" => -2.5f, "Embankment" => -1.8f, _ => 0f };
         var tcol = road.TerrainMaterial switch
@@ -669,32 +790,22 @@ public partial class Main : Node3D
         if (terrainTex != null)
         {
             float ts = road.TerrainTexScale > 0 ? road.TerrainTexScale : 1f;
-            grass = new StandardMaterial3D
-            {
-                AlbedoTexture = terrainTex,
-                AlbedoColor = ParseTint(road.TerrainTintHex, Colors.White),
-                Roughness = 1f,
-                TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
-                Uv1Scale = new Vector3(Mathf.Max(0.2f, road.TerrainSize / 10f) * ts, ts, 1f),
-                CullMode = BaseMaterial3D.CullModeEnum.Disabled
-            };
+            grass = PbrMat(MaterialLibrary["Grass"], road.TerrainTexture,
+                ParseTint(road.TerrainTintHex, Colors.White),
+                ts, Mathf.Max(2f, road.TerrainSize));
         }
         else
-        {
-            var tc = string.IsNullOrEmpty(road.TerrainTintHex)
-                ? tcol : tcol * ParseTint(road.TerrainTintHex, Colors.White);
-            grass = NoiseMat(tc, tc.Lightened(0.3f), 0.25f, 0.55f, 1f);
-        }
-        var concrete = NoiseMat(new Color(0.5f,0.5f,0.53f), new Color(0.65f,0.65f,0.68f), 0.6f, 0.35f, 0.9f);
+            grass = TerrainMat(road.TerrainMaterial, road.TerrainTintHex);
+        var concrete = ConcreteMat(Colors.White);
         foreach (int sign in new[] { -1, 1 })
         {
             float inner = sign * (half + road.SidewalkWidth);
             float outer = sign * (half + road.SidewalkWidth + road.TerrainSize);
-            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, inner, outer, 0.02f, outerY), MaterialOverride = grass });
+            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, inner, outer, 0.02f, outerY, road), MaterialOverride = grass });
             if (road.SidewalkWidth > 0.05f)
                 holder.AddChild(new MeshInstance3D
                 {
-                    Mesh = SideRibbon(pts, sign * half, sign * (half + road.SidewalkWidth), 0.12f, 0.12f),
+                    Mesh = SideRibbon(pts, sign * half, sign * (half + road.SidewalkWidth), 0.12f, 0.12f, road),
                     MaterialOverride = concrete
                 });
         }
@@ -705,45 +816,75 @@ public partial class Main : Node3D
 
     void ScatterVegetation(Node3D holder, RoadData road, List<Vector3> pts)
     {
-        int count = (int)Mathf.Clamp(RoadLength(road) / 6f * road.VegetationDensity / 50f, 0, VegCapRoad);
-        if (count <= 0) return;
+        int count = (int)Mathf.Clamp(RoadLength(road) / 10f
+            * road.VegetationDensity / 50f * _vegDensityFactor, 0, VegCapRoad);
         var rng = new Random(1234 + road.Name.GetHashCode());
-        var canopyMesh = new SphereMesh { Radius = 1.6f, Height = 3.2f, RadialSegments = 24, Rings = 12 };
-        var canopy = new MultiMesh { TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, UseColors = true, Mesh = canopyMesh };
-        var canopy2 = new MultiMesh { TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, UseColors = true, Mesh = canopyMesh };
-        var canopy3 = new MultiMesh { TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, UseColors = true, Mesh = canopyMesh };
-        var trunk = new MultiMesh { TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, Mesh = new CylinderMesh { TopRadius = 0.14f, BottomRadius = 0.3f, Height = 2.6f, RadialSegments = 10 } };
-        canopy.InstanceCount = count; canopy2.InstanceCount = count; canopy3.InstanceCount = count; trunk.InstanceCount = count;
-        for (int i = 0; i < count; i++)
+        float outerY = road.TerrainProfile switch
+            { "Hill" => 3.5f, "Down" => -2.5f, "Embankment" => -1.8f, _ => 0f };
+        Vector3 SidePos(int idx, int sign, float off)
         {
-            int idx = rng.Next(pts.Count);
             var dir = pts[Math.Min(idx + 1, pts.Count - 1)] - pts[Math.Max(idx - 1, 0)];
-            dir.Y = 0; dir = dir.Length() > 0.001f ? dir.Normalized() : Vector3.Forward;
+            dir.Y = 0;
+            dir = dir.Length() > 0.001f ? dir.Normalized() : Vector3.Forward;
             var side = new Vector3(-dir.Z, 0, dir.X);
-            int sign = rng.Next(2) == 0 ? -1 : 1;
-            float off = road.Width / 2f + road.SidewalkWidth + 2f + (float)rng.NextDouble() * Mathf.Max(1f, road.TerrainSize - 3f);
-            float outerY = road.TerrainProfile switch { "Hill" => 3.5f, "Down" => -2.5f, "Embankment" => -1.8f, _ => 0f };
-            float y = outerY * Mathf.Clamp((off - road.Width / 2f) / Mathf.Max(1f, road.TerrainSize), 0f, 1f);
+            float y = outerY * Mathf.Clamp(
+                (off - road.Width / 2f) / Mathf.Max(1f, road.TerrainSize), 0f, 1f);
             var pos = pts[idx] + side * sign * off + Vector3.Up * y;
-            float sc = 0.8f + (float)rng.NextDouble() * 0.7f;
-            float hue = 0.85f + (float)rng.NextDouble() * 0.35f;
-            var leaf = new Color(0.16f * hue, 0.46f * hue, 0.18f * hue);
-            canopy.SetInstanceTransform(i, new Transform3D(Basis.FromScale(new Vector3(sc, sc * 0.92f, sc)), pos + Vector3.Up * (2.6f + 1.3f * sc)));
-            canopy.SetInstanceColor(i, leaf);
-            canopy2.SetInstanceTransform(i, new Transform3D(Basis.FromScale(Vector3.One * sc * 0.68f),
-                pos + new Vector3(1.05f * sc, 2.6f + 0.85f * sc, 0.4f * sc)));
-            canopy2.SetInstanceColor(i, leaf.Lightened(0.12f));
-            canopy3.SetInstanceTransform(i, new Transform3D(Basis.FromScale(Vector3.One * sc * 0.6f),
-                pos + new Vector3(-1.0f * sc, 2.6f + 0.95f * sc, -0.35f * sc)));
-            canopy3.SetInstanceColor(i, leaf.Darkened(0.1f));
-            trunk.SetInstanceTransform(i, new Transform3D(Basis.FromScale(Vector3.One * sc), pos + Vector3.Up * 1.3f * sc));
+            pos.Y += Mathf.Sin(Mathf.DegToRad(RoadBankAt(road, pts, idx))) * sign * off;
+            return pos;
         }
-        // Correct culling AABB over the whole road, else Godot culls the
-        // whole MultiMesh when its origin leaves the frustum (v2.16).
-        var vegAabb = RoadAabb(pts, road.TerrainSize + road.Width);
-        foreach (var mm in new[] { canopy, canopy2, canopy3 })
-            holder.AddChild(new MultiMeshInstance3D { Multimesh = mm, MaterialOverride = VegMat(), CustomAabb = vegAabb });
-        holder.AddChild(new MultiMeshInstance3D { Multimesh = trunk, CustomAabb = vegAabb, MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.35f, 0.23f, 0.14f), Roughness = 1f } });
+        var aabb = RoadAabb(pts, road.TerrainSize + road.Width);
+        if (count > 0)
+        {
+            var trees = new List<(Vector3, float)>();
+            // Clustered groves with gaps (rejection by noise field),
+            // not uniform random - anti-cartoon distribution.
+            for (int i = 0, guard = 0; i < count && guard < count * 6; guard++)
+            {
+                int idx = rng.Next(pts.Count);
+                int sign = rng.Next(2) == 0 ? -1 : 1;
+                float off = road.Width / 2f + road.SidewalkWidth + 2.5f
+                    + (float)rng.NextDouble() * Mathf.Max(1f, road.TerrainSize - 3f);
+                var pos = SidePos(idx, sign, off);
+                if (ClusterNoise(pos.X, pos.Z) < 0.38f
+                    && rng.NextDouble() > 0.12) continue; // natural gap
+                trees.Add((pos, 0.65f + (float)rng.NextDouble() * 0.7f));
+                i++;
+            }
+            BuildTreeScatter(holder, trees, rng, aabb);
+            // Shrubs + rocks ground cover along edges.
+            int coverCount = (int)Mathf.Clamp(RoadLength(road) * 0.55f
+                * _vegDensityFactor, 0,
+                _quality == "Low" ? 90 : _quality == "High" ? 520 : 260);
+            var cover = new List<Vector3>();
+            for (int i = 0, guard = 0; i < coverCount && guard < coverCount * 5; guard++)
+            {
+                int idx = rng.Next(pts.Count);
+                int sign = rng.Next(2) == 0 ? -1 : 1;
+                float off = road.Width / 2f + road.SidewalkWidth + 1.2f
+                    + (float)rng.NextDouble() * 7f;
+                var pos = SidePos(idx, sign, off);
+                if (ClusterNoise(pos.X + 500f, pos.Z) < 0.34f) continue;
+                cover.Add(pos); i++;
+            }
+            BuildGroundCover(holder, cover, rng, aabb);
+        }
+        // Grass / weed tufts hugging both road edges.
+        int grassCount = (int)Mathf.Clamp(RoadLength(road) * 1.6f
+            * _vegDensityFactor, 0, GrassCapRoad);
+        if (grassCount > 0)
+        {
+            var tufts = new List<Vector3>();
+            for (int i = 0; i < grassCount; i++)
+            {
+                int idx = rng.Next(pts.Count);
+                int sign = rng.Next(2) == 0 ? -1 : 1;
+                float off = road.Width / 2f + road.SidewalkWidth + 0.4f
+                    + (float)rng.NextDouble() * 4.5f;
+                tufts.Add(SidePos(idx, sign, off));
+            }
+            BuildGrassScatter(holder, tufts, rng, aabb);
+        }
     }
 
     void BuildRailing(Node3D holder, RoadData road, List<Vector3> pts)
@@ -856,7 +997,27 @@ public partial class Main : Node3D
         SideFaceRoad = r.SideFaceRoad, SideJitter = r.SideJitter, Surface = r.Surface,
         CustomTexture = r.CustomTexture, TintHex = r.TintHex, TexScale = r.TexScale,
         TerrainTexture = r.TerrainTexture, TerrainTintHex = r.TerrainTintHex,
-        TerrainTexScale = r.TerrainTexScale
+        TerrainTexScale = r.TerrainTexScale,
+        LaneCount = r.LaneCount, LaneWidth = r.LaneWidth,
+        ShoulderWidth = r.ShoulderWidth, WidthFromLanes = r.WidthFromLanes,
+        LaneArrowsPerLane = r.LaneArrowsPerLane, BankAngleDeg = r.BankAngleDeg,
+        AutoBank = r.AutoBank, MarkCenter = r.MarkCenter,
+        MarkCenterColor = r.MarkCenterColor, MarkEdge = r.MarkEdge,
+        MarkEdgeColor = r.MarkEdgeColor, MarkLanes = r.MarkLanes,
+        MarkArrows = r.MarkArrows, MarkArrowInterval = r.MarkArrowInterval,
+        MarkStopLine = r.MarkStopLine, RoadClass = r.RoadClass,
+        LaneConfig = r.LaneConfig, Divided = r.Divided,
+        MedianWidth = r.MedianWidth, MedianBarrier = r.MedianBarrier,
+        Lanes = r.Lanes?.Select(l => l.Clone()).ToList(),
+        ShoulderLeft = r.ShoulderLeft, ShoulderRight = r.ShoulderRight,
+        CurbWidth = r.CurbWidth, DrainageWidth = r.DrainageWidth,
+        CyclePathWidth = r.CyclePathWidth, BusBayWidth = r.BusBayWidth,
+        NodeWidthScales = r.NodeWidthScales?.ToArray(),
+        WornAmount = r.WornAmount, Wetness = r.Wetness,
+        EmbankmentHeight = r.EmbankmentHeight, CutSlope = r.CutSlope,
+        FillSlope = r.FillSlope,
+        Markings = r.Markings?.Select(m => m.Clone()).ToList(),
+        Roadside = r.Roadside?.Select(e => e.Clone()).ToList()
     };
 
     static void CopyRoadSettings(RoadData from, RoadData to)
@@ -870,6 +1031,28 @@ public partial class Main : Node3D
         to.CustomTexture = from.CustomTexture; to.TintHex = from.TintHex; to.TexScale = from.TexScale;
         to.TerrainTexture = from.TerrainTexture; to.TerrainTintHex = from.TerrainTintHex;
         to.TerrainTexScale = from.TerrainTexScale;
+        to.LaneCount = from.LaneCount; to.LaneWidth = from.LaneWidth;
+        to.ShoulderWidth = from.ShoulderWidth; to.WidthFromLanes = from.WidthFromLanes;
+        to.LaneArrowsPerLane = from.LaneArrowsPerLane;
+        to.BankAngleDeg = from.BankAngleDeg; to.AutoBank = from.AutoBank;
+        to.MarkCenter = from.MarkCenter; to.MarkCenterColor = from.MarkCenterColor;
+        to.MarkEdge = from.MarkEdge; to.MarkEdgeColor = from.MarkEdgeColor;
+        to.MarkLanes = from.MarkLanes; to.MarkArrows = from.MarkArrows;
+        to.MarkArrowInterval = from.MarkArrowInterval; to.MarkStopLine = from.MarkStopLine;
+        to.RoadClass = from.RoadClass; to.LaneConfig = from.LaneConfig;
+        to.Divided = from.Divided; to.MedianWidth = from.MedianWidth;
+        to.MedianBarrier = from.MedianBarrier;
+        to.Lanes = from.Lanes?.Select(l => l.Clone()).ToList();
+        to.ShoulderLeft = from.ShoulderLeft; to.ShoulderRight = from.ShoulderRight;
+        to.CurbWidth = from.CurbWidth; to.DrainageWidth = from.DrainageWidth;
+        to.CyclePathWidth = from.CyclePathWidth; to.BusBayWidth = from.BusBayWidth;
+        to.NodeWidthScales = from.NodeWidthScales?.ToArray();
+        to.WornAmount = from.WornAmount; to.Wetness = from.Wetness;
+        to.EmbankmentHeight = from.EmbankmentHeight;
+        to.CutSlope = from.CutSlope; to.FillSlope = from.FillSlope;
+        to.Markings = from.Markings?.Select(m => m.Clone()).ToList();
+        to.Roadside = from.Roadside?.Select(r => r.Clone()).ToList();
+        NormalizeRoadWidth(to);
     }
 
 
@@ -907,7 +1090,8 @@ public partial class Main : Node3D
         foreach (var c in _patchesRoot.GetChildren()) { _patchesRoot.RemoveChild(c); c.Free(); }
         foreach (var patch in _patches)
         {
-            var holder = new Node3D { Name = patch.Name };
+            var holder = new Node3D { Name = patch.Name,
+                Visible = ItemEditorVisible(SelPatch(patch)) };
             _patchesRoot.AddChild(holder);
             int tess = Mathf.Clamp(patch.Tessellation, 2, 80);
             var noiseRng = new Random(4242 + patch.Name.GetHashCode());
@@ -928,7 +1112,7 @@ public partial class Main : Node3D
                     if (i < tess && j < tess)
                     {
                         int a = j * (tess + 1) + i;
-                        idx.AddRange(new[] { a, a + 1, a + tess + 1, a + 1, a + tess + 2, a + tess + 1 });
+                        idx.AddRange(new[] { a, a + 1, a + tess + 1, a + 1, a + tess + 2, a + tess + 1 }); // upward winding (Phase 4 flip: old order was back-facing, normals flipped dark)
                     }
                 }
             var arrays = new Godot.Collections.Array();
@@ -939,59 +1123,57 @@ public partial class Main : Node3D
             arrays[(int)Mesh.ArrayType.Index] = idx.ToArray();
             var mesh = new ArrayMesh();
             mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-            var col = patch.MaterialName switch
-            {
-                "Soil" => new Color(0.45f, 0.32f, 0.2f),
-                "Concrete" => new Color(0.55f, 0.55f, 0.58f),
-                "Sand" => new Color(0.85f, 0.75f, 0.5f),
-                _ => new Color(0.3f, 0.55f, 0.25f)
-            };
             Material patchMat;
             var patchTex = LoadUserTexture(patch.CustomTexture);
             if (patchTex != null)
             {
                 float ps = patch.TexScale > 0 ? patch.TexScale : 1f;
-                patchMat = new StandardMaterial3D
-                {
-                    AlbedoTexture = patchTex,
-                    AlbedoColor = ParseTint(patch.TintHex, Colors.White),
-                    Roughness = 1f,
-                    TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
-                    Uv1Scale = new Vector3(ps, ps, 1f),
-                    CullMode = BaseMaterial3D.CullModeEnum.Disabled
-                };
+                patchMat = PbrMat(MaterialLibrary["Grass"], patch.CustomTexture,
+                    ParseTint(patch.TintHex, Colors.White), ps, patch.SizeX);
             }
             else
-            {
-                var pc = string.IsNullOrEmpty(patch.TintHex)
-                    ? col : col * ParseTint(patch.TintHex, Colors.White);
-                patchMat = NoiseMat(pc, pc.Lightened(0.25f), 0.3f, 0.5f, 1f);
-            }
+                patchMat = TerrainMat(patch.MaterialName, patch.TintHex);
             holder.AddChild(new MeshInstance3D { Mesh = mesh, MaterialOverride = patchMat });
-            // vegetation on patch
-            int count = (int)Mathf.Clamp(patch.SizeX * patch.SizeZ / 60f * patch.VegetationDensity / 50f, 0, VegCapPatch);
-            if (count > 0 && patch.MaterialName == "Grass")
+            // vegetation on patch: BD species trees + grass tufts
+            int count = (int)Mathf.Clamp(patch.SizeX * patch.SizeZ / 60f
+                * patch.VegetationDensity / 50f * _vegDensityFactor, 0, VegCapPatch);
+            if (patch.MaterialName == "Grass")
             {
                 var rng = new Random(777 + patch.Name.GetHashCode());
-                var canopy = new MultiMesh { TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, Mesh = new SphereMesh { Radius = 1.4f, Height = 2.8f } };
-                canopy.InstanceCount = count;
-                for (int i = 0; i < count; i++)
+                var patchAabb = new Aabb(
+                    patch.Center - new Vector3(patch.SizeX, 5, patch.SizeZ),
+                    new Vector3(patch.SizeX * 2, 26, patch.SizeZ * 2));
+                Vector3 PatchPos(float u, float v, float up = 0f)
                 {
-                    float u = (float)rng.NextDouble(), v = (float)rng.NextDouble();
                     var local = new Vector3(-patch.SizeX / 2f + u * patch.SizeX,
-                        PatchHeight(patch, u, v) + 2.4f, -patch.SizeZ / 2f + v * patch.SizeZ);
-                    float sc = 0.8f + (float)rng.NextDouble() * 0.7f;
-                    canopy.SetInstanceTransform(i, new Transform3D(Basis.FromScale(Vector3.One * sc), patch.Center + basis * local));
+                        PatchHeight(patch, u, v) + up,
+                        -patch.SizeZ / 2f + v * patch.SizeZ);
+                    return patch.Center + basis * local;
                 }
-                holder.AddChild(new MultiMeshInstance3D { Multimesh = canopy, MaterialOverride = VegMat(),
-                    CustomAabb = new Aabb(patch.Center - new Vector3(patch.SizeX, 5, patch.SizeZ),
-                                          new Vector3(patch.SizeX * 2, 20, patch.SizeZ * 2)) });
+                if (count > 0)
+                {
+                    var trees = new List<(Vector3, float)>();
+                    for (int i = 0; i < count; i++)
+                        trees.Add((PatchPos((float)rng.NextDouble(),
+                            (float)rng.NextDouble()),
+                            0.8f + (float)rng.NextDouble() * 0.7f));
+                    BuildTreeScatter(holder, trees, rng, patchAabb);
+                }
+                int tuftCount = (int)Mathf.Clamp(patch.SizeX * patch.SizeZ / 3.5f
+                    * _vegDensityFactor, 0, GrassCapPatch);
+                var tufts = new List<Vector3>();
+                for (int i = 0; i < tuftCount; i++)
+                    tufts.Add(PatchPos((float)rng.NextDouble(),
+                        (float)rng.NextDouble()));
+                BuildGrassScatter(holder, tufts, rng, patchAabb);
             }
             // control points (visible in patch mode or for current patch)
             if (_itemType == "Bezier Patch" || patch == _currentPatch)
                 for (int i = 0; i < 9; i++)
                     holder.AddChild(new MeshInstance3D
                     {
+                        Name = "EditorMarker",
+                        Visible = _viewMode != "Realistic",
                         Mesh = new SphereMesh { Radius = 0.75f, Height = 1.5f },
                         MaterialOverride = new StandardMaterial3D
                         {
@@ -1088,10 +1270,11 @@ public partial class Main : Node3D
         if (_prefabsRoot == null) return;
         foreach (var c in _prefabsRoot.GetChildren()) { _prefabsRoot.RemoveChild(c); c.Free(); }
         var marking = new StandardMaterial3D { AlbedoColor = new Color(0.95f,0.95f,0.9f), CullMode = BaseMaterial3D.CullModeEnum.Disabled };
-        var grass = NoiseMat(new Color(0.2f,0.4f,0.17f), new Color(0.38f,0.6f,0.24f), 0.25f, 0.55f, 1f);
+        var grass = TerrainMat("Grass", "");
         foreach (var pf in _prefabs)
         {
-            var holder = new Node3D { Name = pf.Name };
+            var holder = new Node3D { Name = pf.Name,
+                Visible = ItemEditorVisible(SelPrefab(pf)) };
             _prefabsRoot.AddChild(holder);
             var pfAsphalt = SurfaceMat(pf.Surface, pf.CustomTexture, pf.TintHex, pf.TexScale, pf.RoadWidth);
             var ends = PrefabArmEnds(pf);
@@ -1132,6 +1315,8 @@ public partial class Main : Node3D
                 // lane direction arrow (green cone flat)
                 holder.AddChild(new MeshInstance3D
                 {
+                    Name = "EditorMarker",
+                    Visible = _viewMode != "Realistic",
                     Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.9f, Height = 2.4f },
                     MaterialOverride = new StandardMaterial3D { ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, AlbedoColor = new Color(0.25f,0.9f,0.35f), NoDepthTest = true },
                     Position = pf.Center + dir * (pf.ArmLength * 0.55f) + side * (pf.RoadWidth * 0.22f) + Vector3.Up * 0.5f,
@@ -1140,16 +1325,21 @@ public partial class Main : Node3D
                 // connection node
                 holder.AddChild(new MeshInstance3D
                 {
+                    Name = "EditorMarker",
+                    Visible = _viewMode != "Realistic",
                     Mesh = new SphereMesh { Radius = 0.8f, Height = 1.6f },
                     MaterialOverride = new StandardMaterial3D { ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, AlbedoColor = new Color(0.95f,0.2f,0.2f), NoDepthTest = true },
                     Position = end + Vector3.Up * 0.4f
                 });
             }
+            BuildIntersectionMarkings(holder, pf);
             BuildPrefabNodeTerrain(holder, pf, grass);
             if (pf.Semaphores) BuildSemaphores(holder, pf);
             // center handle
             holder.AddChild(new MeshInstance3D
             {
+                Name = "EditorMarker",
+                Visible = _viewMode != "Realistic",
                 Mesh = new SphereMesh { Radius = 0.9f, Height = 1.8f },
                 MaterialOverride = new StandardMaterial3D { ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, AlbedoColor = new Color(0.2f,0.8f,1f), NoDepthTest = true },
                 Position = pf.Center + Vector3.Up * 0.8f
@@ -1277,12 +1467,12 @@ public partial class Main : Node3D
     void BuildBridgeStructure(Node3D holder, RoadData road, List<Vector3> pts)
     {
         float half = road.Width / 2f;
-        var concrete = NoiseMat(new Color(0.5f,0.5f,0.53f), new Color(0.65f,0.65f,0.68f), 0.6f, 0.35f, 0.9f);
+        var concrete = ConcreteMat(Colors.White);
         // deck girders (vertical sides under deck edge)
         foreach (int sign in new[] { -1, 1 })
             holder.AddChild(new MeshInstance3D
             {
-                Mesh = SideRibbon(pts, sign * half, sign * half, -1.1f, 0.02f),
+                Mesh = SideRibbon(pts, sign * half, sign * half, -1.1f, 0.02f, road),
                 MaterialOverride = concrete
             });
         // pillars every ~16m where deck is raised
@@ -1306,7 +1496,7 @@ public partial class Main : Node3D
                 foreach (int sign in new[] { -1, 1 })
                 {
                     float h = Mathf.Max(pt.Y - 0.8f, 0.5f);
-                    var pos = pt + side * sign * (half - 1.2f);
+                    var pos = RoadPointAt(pts, System.Array.IndexOf(pts.ToArray(), pt), sign * (half - 1.2f), 0f, RoadBankAt(road, pts, System.Array.IndexOf(pts.ToArray(), pt)));
                     mm.SetInstanceTransform(k++, new Transform3D(
                         Basis.FromScale(new Vector3(1, h, 1)), new Vector3(pos.X, h / 2f, pos.Z)));
                 }
@@ -1497,6 +1687,11 @@ public partial class Main : Node3D
         BuildRoadSideControls(left);
         BuildRoadsideUi(root, left);
         BuildMarkingsUi(root, left);
+        BuildMarkingProUi(root, left);
+        BuildRoadProUi(root, left);
+        BuildRoadTypeUi(root, left);
+        BuildConnectionsUi(root, left);
+        BuildRampConnectUi(root, left);
         RegisterGroup(_roadSideControls, left, beforeRoadSide);
         var beforePrefab = SnapshotChildren(left);
         BuildPrefabControls(left);
@@ -1541,7 +1736,7 @@ public partial class Main : Node3D
         _perfLabel.ClipText = true;
         _perfLabel.AddThemeColorOverride("font_color", UiAccent);
         var shortcuts = MakeLabel(
-            "WASD Fly | RMB Orbit | Wheel Zoom | Del | Ctrl+S/Z/Y | Esc",
+            "WASD Fly | Shift+click Multi | Box-select | F Focus | O Ortho | Alt+1-4 Views | Del | Esc",
             new Vector2(995, 9), bottom, 11);
         shortcuts.AddThemeColorOverride("font_color", UiMuted);
 
@@ -1565,6 +1760,15 @@ public partial class Main : Node3D
         CollectPropertyGroups();
         BuildTextureUi(root);
         InitEditorExtras();
+        InitProFeatures(root);
+        InitTerrainPro(root);
+        BuildAssetManagerUi(root);
+        BuildConfigureProUi(root);
+        InitMcpConsole(root);
+        BuildValidatorUi(root);
+        BuildTutorialUi(root);
+        InitRealistic(root);
+        InitRoadsidePro(root);
         ApplyThemeToWindows(this);
         RefreshToolButtons();
         UpdateRoadInfo();
@@ -1592,6 +1796,16 @@ public partial class Main : Node3D
     // ------------------------------------------------------------ camera + input
     void UpdateCamera()
     {
+        if (_camera != null)
+        {
+            // Phase 2: orthographic toggle keeps framing: ortho size =
+            // perspective visible height at the target distance.
+            _camera.Projection = _ortho
+                ? Camera3D.ProjectionType.Orthogonal
+                : Camera3D.ProjectionType.Perspective;
+            if (_ortho)
+                _camera.Size = Mathf.Clamp(_camDist * 1.53f, 6f, 1200f);
+        }
         var offset = new Vector3(
             Mathf.Sin(_camYaw) * Mathf.Cos(_camPitch),
             -Mathf.Sin(_camPitch),
@@ -1612,7 +1826,11 @@ public partial class Main : Node3D
         UpdateSectorLabel();
         TickAutosave(delta);
         DrainMcpQueue();
+        TickMcpConsole();
+        TickRealistic(delta);
         TickStreamingAndPerf(delta);
+        TickProFeatures();
+        TickAssetLod(delta);
         var move = Vector3.Zero;
         bool typing = GetViewport().GuiGetFocusOwner() is LineEdit or TextEdit;
         if (!typing && Input.IsKeyPressed(Key.W)) move -= _camera.GlobalTransform.Basis.Z;
@@ -1623,7 +1841,12 @@ public partial class Main : Node3D
         if (!typing && Input.IsKeyPressed(Key.Q)) move -= Vector3.Up;
         if (move != Vector3.Zero)
         {
-            _camTarget += move.Normalized() * (float)delta * _camDist * 0.7f;
+            // Camera speed slider (Settings); Shift = fast x3, Alt = slow
+            // x0.3 - only while a fly key is held, so Alt+1/2/3/4 views
+            // and Shift+click multi-select are unaffected.
+            float speed = CameraSpeedFactor(
+                Input.IsKeyPressed(Key.Shift), Input.IsKeyPressed(Key.Alt));
+            _camTarget += move.Normalized() * (float)delta * _camDist * 0.7f * speed;
             UpdateCamera();
         }
         if (_selected != null)
@@ -1648,7 +1871,7 @@ public partial class Main : Node3D
                 case MouseButton.Middle: _panning = mb.Pressed; break;
                 case MouseButton.Left:
                     if (mb.Pressed) OnLeftPress(mb.Position);
-                    else EndDrag();
+                    else if (!FinishBand(mb.Position)) EndDrag();
                     break;
             }
         }
@@ -1657,7 +1880,7 @@ public partial class Main : Node3D
             if (_orbiting)
             {
                 _camYaw -= mm.Relative.X * 0.006f;
-                _camPitch = Mathf.Clamp(_camPitch - mm.Relative.Y * 0.006f, -1.45f, -0.05f);
+                _camPitch = Mathf.Clamp(_camPitch - mm.Relative.Y * 0.006f, -1.52f, 1.52f);
                 UpdateCamera();
             }
             else if (_panning)
@@ -1666,6 +1889,8 @@ public partial class Main : Node3D
                     + _camera.GlobalTransform.Basis.Y * mm.Relative.Y) * _camDist * 0.0016f;
                 UpdateCamera();
             }
+            else if (_bandActive) UpdateBand(mm.Position);
+            else if (DragTerrainBrushMotion(mm.Position)) { }
             else if (ToolDragMotion(mm.Position)) { }
             else if (DragGizmoMotion(mm.Position)) { }
             else if (DragWaterMotion(mm.Position)) { }
@@ -1719,6 +1944,7 @@ public partial class Main : Node3D
                 _lastHoverTick = hoverTick;
                 if (!AnyDragActive) GizmoHover(mm.Position);
                 UpdateHover(mm.Position);
+                UpdateBrushRing(mm.Position);
             }
             UpdateStatusCoords(mm.Position);
         }
@@ -1726,9 +1952,48 @@ public partial class Main : Node3D
         {
             if (k.Keycode == Key.Escape)
             {
-                if (_measureMode) ToggleMeasure();
+                if (_proTool == "Path" && _pathPoints.Count > 0)
+                { _pathPoints.Clear(); SetStatus("Path cancel."); }
+                else if (_measureMode) ToggleMeasure();
                 else if (!CancelDrag()) DeselectAll();
             }
+            else if (!k.CtrlPressed && !k.AltPressed
+                     && GetViewport().GuiGetFocusOwner() is not (LineEdit or TextEdit)
+                     && k.Keycode is Key.P or Key.B or Key.X)
+            {
+                if (_proToolsPanel != null) _proToolsPanel.Visible = true;
+                SetProTool(k.Keycode switch
+                {
+                    Key.P => "Paint",
+                    Key.B => "TreePaint",
+                    _ => "Erase",
+                });
+            }
+            else if (k.Keycode == Key.F5) SetViewMode("Realistic");
+            else if (k.Keycode == Key.F6) SetViewMode("Editing");
+            else if (k.Keycode == Key.F7) SetViewMode("Debug");
+            else if (k.Keycode == Key.F8 && _viewMode == "Debug")
+                SetDebugWireframe(!_debugWireframe);
+            else if (k.AltPressed && k.Keycode == Key.Key1) SetCameraView("Top");
+            else if (k.AltPressed && k.Keycode == Key.Key2) SetCameraView("Front");
+            else if (k.AltPressed && k.Keycode == Key.Key3) SetCameraView("Side");
+            else if (k.AltPressed && k.Keycode == Key.Key4) SetCameraView("Bottom");
+            else if (k.CtrlPressed && k.ShiftPressed && k.Keycode == Key.G) UngroupSelection();
+            else if (k.CtrlPressed && k.Keycode == Key.G) GroupSelection();
+            else if (!k.CtrlPressed && !k.AltPressed && k.Keycode == Key.O
+                     && GetViewport().GuiGetFocusOwner() is not (LineEdit or TextEdit))
+                ToggleOrtho();
+            else if (!k.CtrlPressed && !k.AltPressed && k.Keycode == Key.F
+                     && GetViewport().GuiGetFocusOwner() is not (LineEdit or TextEdit))
+                FocusSelected();
+            else if (k.Keycode == Key.Delete && _multiSel.Count > 1)
+                DeleteMultiSelection();
+            else if ((k.Keycode == Key.Enter || k.Keycode == Key.KpEnter)
+                     && _proTool == "Path" && _pathPoints.Count > 0)
+                FinishPathTool();
+            else if ((k.Keycode == Key.Enter || k.Keycode == Key.KpEnter)
+                     && _itemType == "Ramp Connect")
+                FinishRampDraw();
             else if (k.Keycode == Key.Enter || k.Keycode == Key.KpEnter) FinishRoad();
             else if (k.Keycode == Key.R && _selectedCrossing != null)
             {
@@ -1794,6 +2059,15 @@ public partial class Main : Node3D
                 _selectedAsset = null;
                 RefreshAssetList();
             }
+            else if (k.Keycode == Key.R && _selectedTerrain != null)
+            {
+                PushUndo();
+                _selectedTerrain.RotationY += 15f;
+                RebuildTerrain(_selectedTerrain);
+                UpdateStreaming(true);
+            }
+            else if (k.Keycode == Key.Delete && _selectedTerrain != null)
+                DeleteMultiSelection();
             else if (k.Keycode == Key.Delete) DeleteSelected();
             else if (k.CtrlPressed && k.Keycode == Key.Z) Undo();
             else if (k.CtrlPressed && k.Keycode == Key.Y) Redo();
@@ -1813,6 +2087,9 @@ public partial class Main : Node3D
 
     void OnLeftPress(Vector2 mouse)
     {
+        if (_itemType == "Ramp Connect" && TryRampConnectPress(mouse))
+            return;
+        if (TryProToolPress(mouse)) return;
         if (_placingCrossing)
         {
             _placingCrossing = false;
@@ -1842,6 +2119,12 @@ public partial class Main : Node3D
             AddMeasurePointAt(new Vector3(gp.X, 0, gp.Z));
             return;
         }
+        // Shift+click = multi-select toggle (models/signs/triggers/
+        // water/boxes/prefabs/patches/crossings). Road mode + Select
+        // tool keeps Shift meanings (insert node / angle snap / height).
+        if (Input.IsKeyPressed(Key.Shift)
+            && (_tool != "Select" || _itemType is "Select" or "Model")
+            && TryShiftTogglePick(mouse)) return;
         if (TryGizmoPress(mouse)) return;
         // v2.15 move-tool fix: Move/Rotate/Scale pick ANY editable
         // point/object whatever the item type is; empty ground does NOT
@@ -1852,6 +2135,8 @@ public partial class Main : Node3D
         {
             if (TryPickEditable(mouse)) return;
             Pick(mouse);
+            if (_selected != null && TryMultiMemberPick(SelBox(_selected), mouse))
+                return;
             if (_selected != null)
             {
                 _dragging = true;
@@ -1870,6 +2155,8 @@ public partial class Main : Node3D
         {
             if (TryPickEditable(mouse)) return;
             Pick(mouse);
+            if (_selected != null && TryMultiMemberPick(SelBox(_selected), mouse))
+                return;
             if (_selected != null)
             {
                 _dragging = true;
@@ -1879,9 +2166,12 @@ public partial class Main : Node3D
                 _toolDragRestore = () => { if (IsInstanceValid(_selected)) _selected.GlobalTransform = _dragStartTransform; };
                 PushUndo();
             }
+            else if (_tool == "Select")
+                BeginBand(mouse); // rubber-band box select (click = deselect)
             else { DetachGizmo(); ClearSelections(); }
             return;
         }
+        if (_itemType == "Terrain" && TryTerrainPress(mouse)) return;
         if (TryWaterPress(mouse)) return;
         if (TryTriggerPress(mouse)) return;
         if (TrySignPress(mouse)) return;
@@ -1926,6 +2216,7 @@ public partial class Main : Node3D
         if (_itemType == "Road")
         {
             bool shift = Input.IsKeyPressed(Key.Shift);
+            if (Input.IsKeyPressed(Key.Alt) && TryTJunctionPress(mouse)) return;
             if (TryRoadConnectPress(mouse, shift)) return;
             // Node of ANY road: select + drag (finished roads too).
             // Shift+click node = insert new node after it.
@@ -1978,6 +2269,14 @@ public partial class Main : Node3D
             foreach (var other in _roads.Where(r => r != _currentRoad))
                 foreach (var n in other.Nodes)
                     if (p.DistanceTo(n) < 7f) { p = n; SetStatus($"Road connected to {other.Name} node!"); }
+            // Auto-connect: snap onto another road's spline (not just
+            // nodes) and split that road with a junction node there.
+            if (TryNearestRoadSpline(p, _currentRoad, 7f,
+                    out var splineRoad, out int splineSeg, out var splinePt))
+            {
+                p = InsertJunctionNode(splineRoad, splineSeg, splinePt);
+                SetStatus($"Road auto-connected to {splineRoad.Name} spline (T-junction node boslo)!");
+            }
             foreach (var placed in _placedAssets)
             {
                 var def = _assetDefs.FirstOrDefault(d => d.Name == placed.DefName);
@@ -2023,7 +2322,11 @@ public partial class Main : Node3D
         var to = from + _camera.ProjectRayNormal(mouse) * 3000f;
         var query = PhysicsRayQueryParameters3D.Create(from, to);
         var hit = GetWorld3D().DirectSpaceState.IntersectRay(query);
-        Select(hit.Count > 0 && hit["collider"].AsGodotObject() is StaticBody3D body ? body : null);
+        var body = hit.Count > 0
+            && hit["collider"].AsGodotObject() is StaticBody3D b ? b : null;
+        if (body != null && !ItemEditorVisible(SelBox(body))) body = null;
+        if (body != null && BoxFlag(body, "locked")) body = null;
+        Select(body);
     }
 
     Vector3 GroundPoint(Vector2 mouse, float planeY)
@@ -2058,6 +2361,9 @@ public partial class Main : Node3D
     // ------------------------------------------------------------ selection / props
     void Select(StaticBody3D obj)
     {
+        if (obj != null && !(_multiSel.Count == 1
+                && _multiSel[0].Equals(SelBox(obj))))
+            ClearMultiSelection(silent: true);
         _selected = obj;
         if (obj != null)
         {
@@ -2093,6 +2399,7 @@ public partial class Main : Node3D
 
     void DeleteSelected()
     {
+        if (_multiSel.Count > 1) { DeleteMultiSelection(); return; }
         if (_selected == null) return;
         PushUndo();
         SetStatus("Deleted " + _selected.Name + " (Ctrl+Z undo)");
@@ -2102,6 +2409,7 @@ public partial class Main : Node3D
 
     void DuplicateSelected()
     {
+        if (_multiSel.Count > 1) { DuplicateMultiSelection(); return; }
         if (DuplicateAnySelected()) return;
         if (_selected == null)
         {
@@ -2123,6 +2431,9 @@ public partial class Main : Node3D
         public string Name { get; set; } public string ItemType { get; set; }
         public float[] Pos { get; set; } public float[] Rot { get; set; } public float[] Scale { get; set; }
         public float[] BoxSize { get; set; } public float[] Color { get; set; }
+        // v2.17.0 pro hierarchy flags; defaults = old .bdmap loads visible/unlocked/Default/no group
+        public bool Hidden { get; set; } public bool Locked { get; set; }
+        public string Layer { get; set; } = "Default"; public string GroupId { get; set; } = "";
     }
     public class RoadDto
     {
@@ -2154,11 +2465,118 @@ public partial class Main : Node3D
         public string MarkArrows { get; set; } = "None";
         public float MarkArrowInterval { get; set; } = 50f;
         public bool MarkStopLine { get; set; } = true;
+        public int LaneCount { get; set; }
+        public float LaneWidth { get; set; } = 3.5f;
+        public float ShoulderWidth { get; set; }
+        public bool WidthFromLanes { get; set; }
+        public bool LaneArrowsPerLane { get; set; }
+        public float BankAngleDeg { get; set; }
+        public bool AutoBank { get; set; }
+        // v2.17.0 pro hierarchy flags; defaults = old .bdmap loads visible/unlocked/Default/no group
+        public bool Hidden { get; set; } public bool Locked { get; set; }
+        public string Layer { get; set; } = "Default"; public string GroupId { get; set; } = "";
+        // v2.17.0 Marking/Roadside Pro; null in old .bdmap = legacy
+        public List<MarkingDto> Markings { get; set; }
+        public List<RoadsideDto> Roadside { get; set; }
+        // v2.17.0 Road Type & Lane Type Pro; null/empty in old maps
+        public string RoadClass { get; set; }
+        public string LaneConfig { get; set; }
+        public bool Divided { get; set; }
+        public float MedianWidth { get; set; }
+        public bool MedianBarrier { get; set; }
+        public List<LaneDto> Lanes { get; set; }
+        public float ShoulderLeft { get; set; } = -1f;
+        public float ShoulderRight { get; set; } = -1f;
+        public float CurbWidth { get; set; }
+        public float DrainageWidth { get; set; }
+        public float CyclePathWidth { get; set; }
+        public float BusBayWidth { get; set; }
+        public float[] NodeWidthScales { get; set; }
+        // v2.17.0 Road Pro tools; defaults = old .bdmap loads same
+        public float WornAmount { get; set; } = 0.25f;
+        public float Wetness { get; set; }
+        public float EmbankmentHeight { get; set; }
+        public float CutSlope { get; set; } = 1.5f;
+        public float FillSlope { get; set; } = 2f;
+    }
+    public class ConnectionDto
+    {
+        public string Id { get; set; } public string Type { get; set; } = "Acceleration";
+        public string MainRoad { get; set; } = ""; public string ConnectingRoad { get; set; } = "";
+        public string Side { get; set; } = "Right";
+        public float StartDistance { get; set; } public float LaneLength { get; set; } = 90f;
+        public float TaperLength { get; set; } = 45f; public float MergeAngle { get; set; } = 4f;
+        public float LateralOffset { get; set; } public float LaneWidth { get; set; } = 3.5f;
+        public float GoreWidth { get; set; } = 1.6f; public float GoreLength { get; set; }
+        public int MainLaneCount { get; set; } public int RampLaneCount { get; set; } = 1;
+        public int MergeTargetLane { get; set; } public float AccelLaneWidth { get; set; }
+        public float ShoulderWidth { get; set; }
+        public float MergeStart { get; set; } public float MergeEnd { get; set; }
+        // Ramp Connect tool fields (defaults = old .bdmap loads same)
+        public string ConnectKind { get; set; } = "";
+        public string PresetName { get; set; } = "";
+        public float RampWidth { get; set; } = 7f;
+        public float RampRadius { get; set; } = 120f;
+        public float EntryCurveLength { get; set; } = 150f;
+        public float ExitCurveLength { get; set; } = 150f;
+        public float RampGradient { get; set; } = 2.5f;
+        public float RampElevation { get; set; }
+        public float Superelevation { get; set; } = 6f;
+        public float SidewalkWidth { get; set; }
+        public bool AccelEnabled { get; set; } = true;
+        public float AccelOffset { get; set; }
+        public float ParallelDistance { get; set; }
+        public bool GoreEnabled { get; set; } = true;
+        public float ChevronAngle { get; set; } = 45f;
+        public float ChevronSpacing { get; set; } = 6f;
+        public float ChevronWidth { get; set; } = 0.45f;
+        public bool AutoMarkings { get; set; } = true;
+    }
+    public class LaneDto
+    {
+        public string Type { get; set; } = "Driving";
+        public float Width { get; set; } = 3.5f;
+        public string Direction { get; set; } = "Forward";
+        public int SpeedLimit { get; set; } = 60;
+        public bool Enabled { get; set; } = true;
+        public string Color { get; set; } = "";
+    }
+    public class MarkingDto
+    {
+        public string Id { get; set; } public string Type { get; set; }
+        public string Color { get; set; } = "White";
+        public string Side { get; set; } = "Both";
+        public float Width { get; set; } = 0.16f;
+        public float DashOn { get; set; } = 3f; public float DashOff { get; set; } = 3f;
+        public float Offset { get; set; }
+        public float StartDist { get; set; } public float EndDist { get; set; }
+        public float Interval { get; set; } = 50f;
+        public float Scale { get; set; } = 1f;
+        public float Opacity { get; set; } = 1f;
+        public float Worn { get; set; } = 0.25f;
+        public bool Reflective { get; set; } public bool Reverse { get; set; }
+    }
+    public class RoadsideDto
+    {
+        public string Id { get; set; } public string Type { get; set; }
+        public string Side { get; set; } = "Both";
+        public float Offset { get; set; } = 1.2f;
+        public float Spacing { get; set; } = 4f;
+        public float StartDist { get; set; } public float EndDist { get; set; }
+        public float Density { get; set; } = 1f;
+        public float Jitter { get; set; }
+        public float RandomScale { get; set; }
+        public float RandomRotation { get; set; }
+        public float HeightOffset { get; set; }
+        public float Scale { get; set; } = 1f;
     }
     public class CrossingDto
     {
         public float[] Pos { get; set; } public float RotY { get; set; }
         public float Width { get; set; } = 7f; public float Length { get; set; } = 3f;
+        // v2.17.0 pro hierarchy flags; defaults = old .bdmap loads visible/unlocked/Default/no group
+        public bool Hidden { get; set; } public bool Locked { get; set; }
+        public string Layer { get; set; } = "Default"; public string GroupId { get; set; } = "";
     }
     public class PatchDto
     {
@@ -2169,6 +2587,9 @@ public partial class Main : Node3D
         public float VegetationDensity { get; set; }
         public string CustomTexture { get; set; } public string Tint { get; set; }
         public float TexScale { get; set; } = 1f;
+        // v2.17.0 pro hierarchy flags; defaults = old .bdmap loads visible/unlocked/Default/no group
+        public bool Hidden { get; set; } public bool Locked { get; set; }
+        public string Layer { get; set; } = "Default"; public string GroupId { get; set; } = "";
     }
     public class PrefabDto
     {
@@ -2177,10 +2598,19 @@ public partial class Main : Node3D
         public string Surface { get; set; } = "Asphalt";
         public string CustomTexture { get; set; } public string Tint { get; set; }
         public float TexScale { get; set; } = 1f;
+        public bool IntersectionMarkings { get; set; } = true;
+        // v2.17.0 pro hierarchy flags; defaults = old .bdmap loads visible/unlocked/Default/no group
+        public bool Hidden { get; set; } public bool Locked { get; set; }
+        public string Layer { get; set; } = "Default"; public string GroupId { get; set; } = "";
     }
     public class PointDto
     {
         public string Name { get; set; } public string Kind { get; set; } public float[] Pos { get; set; }
+    }
+    public class MaterialSlotDto
+    {
+        public int Index { get; set; }
+        public string TexturePath { get; set; } public string Tint { get; set; }
     }
     public class AssetDefDto
     {
@@ -2190,6 +2620,26 @@ public partial class Main : Node3D
         public List<PointDto> Points { get; set; } = new();
         public string TexturePath { get; set; } public string Tint { get; set; }
         public float TexScale { get; set; } = 1f;
+        // Phase 4 Asset Pro (defaults = old .bdmap unchanged)
+        public string Lod1Name { get; set; } = ""; public string Lod2Name { get; set; } = "";
+        public float Lod1Dist { get; set; } = 120f; public float Lod2Dist { get; set; } = 300f;
+        public float[] Pivot { get; set; }
+        public List<MaterialSlotDto> MaterialSlots { get; set; } = new();
+        public string FileHash { get; set; } = ""; public string FileModifiedUtc { get; set; } = "";
+        public long FileSize { get; set; }
+    }
+    public class TerrainDto
+    {
+        public string Name { get; set; } public float[] Center { get; set; }
+        public float SizeX { get; set; } = 120f; public float SizeZ { get; set; } = 120f;
+        public int ResX { get; set; } = 65; public int ResZ { get; set; } = 65;
+        public float RotationY { get; set; }
+        // gzip+base64: heights float32, paint 5 bytes/vertex, holes bitset
+        public string HeightsB64 { get; set; } = "";
+        public string PaintB64 { get; set; } = "";
+        public string HolesB64 { get; set; } = "";
+        public bool Hidden { get; set; } public bool Locked { get; set; }
+        public string Layer { get; set; } = "Default"; public string GroupId { get; set; } = "";
     }
     public class PlacedAssetDto
     {
@@ -2197,23 +2647,38 @@ public partial class Main : Node3D
         public float RotY { get; set; } public float Scale { get; set; }
         public string TexturePath { get; set; } public string Tint { get; set; }
         public float TexScale { get; set; }
+        // v2.17.0 pro hierarchy flags; defaults = old .bdmap loads visible/unlocked/Default/no group
+        public bool Hidden { get; set; } public bool Locked { get; set; }
+        public string Layer { get; set; } = "Default"; public string GroupId { get; set; } = "";
     }
     public class TriggerDto
     {
         public string Name { get; set; } public string Type { get; set; }
         public float[] Pos { get; set; } public float[] Size { get; set; } public float RotY { get; set; }
+        // v2.17.0 pro hierarchy flags; defaults = old .bdmap loads visible/unlocked/Default/no group
+        public bool Hidden { get; set; } public bool Locked { get; set; }
+        public string Layer { get; set; } = "Default"; public string GroupId { get; set; } = "";
     }
     public class SignDto
     {
         public float[] Pos { get; set; } public float RotY { get; set; } public string Text { get; set; }
+        // Roadside Pro sign templates (defaults = legacy plain board)
+        public string Template { get; set; } = ""; public string Text2 { get; set; } = "";
+        public float Size { get; set; } = 1f; public float PoleHeight { get; set; } = 3f;
         public string TexturePath { get; set; } public string Tint { get; set; }
         public float TexScale { get; set; } = 1f;
+        // v2.17.0 pro hierarchy flags; defaults = old .bdmap loads visible/unlocked/Default/no group
+        public bool Hidden { get; set; } public bool Locked { get; set; }
+        public string Layer { get; set; } = "Default"; public string GroupId { get; set; } = "";
     }
     public class WaterDto
     {
         public string Name { get; set; } public string Preset { get; set; }
         public float[] Pos { get; set; } public float SizeX { get; set; } public float SizeZ { get; set; }
         public float RotY { get; set; } public float WaveSpeed { get; set; } public float WaveHeight { get; set; }
+        // v2.17.0 pro hierarchy flags; defaults = old .bdmap loads visible/unlocked/Default/no group
+        public bool Hidden { get; set; } public bool Locked { get; set; }
+        public string Layer { get; set; } = "Default"; public string GroupId { get; set; } = "";
     }
     public class MapDto
     {
@@ -2229,6 +2694,10 @@ public partial class Main : Node3D
         public List<TriggerDto> Triggers { get; set; } = new();
         public List<WaterDto> Waters { get; set; } = new();
         public List<CrossingDto> Crossings { get; set; } = new();
+        public List<TerrainDto> Terrains { get; set; } = new();
+        public List<VegAreaDto> VegAreas { get; set; } = new();
+        // v2.17.0 Road Connection & Interchange; absent in old maps
+        public List<ConnectionDto> Connections { get; set; } = new();
     }
 
     static float[] V(Vector3 v) => new[] { v.X, v.Y, v.Z };
@@ -2245,34 +2714,45 @@ public partial class Main : Node3D
             {
                 Name = o.Name, ItemType = (string)o.GetMeta("item_type"),
                 Pos = V(o.GlobalPosition), Rot = V(o.GlobalRotationDegrees), Scale = V(o.Scale),
-                BoxSize = V((Vector3)o.GetMeta("box_size")), Color = new[] { c.R, c.G, c.B }
+                BoxSize = V((Vector3)o.GetMeta("box_size")), Color = new[] { c.R, c.G, c.B },
+                Hidden = BoxFlag(o, "hidden"), Locked = BoxFlag(o, "locked"), Layer = BoxLayer(o), GroupId = BoxGroup(o)
             });
         }
         foreach (var r in _roads)
-            dto.Roads.Add(new RoadDto { Name = r.Name, Width = r.Width, Nodes = r.Nodes.Select(V).ToList(), TerrainSize = r.TerrainSize, TerrainProfile = r.TerrainProfile, TerrainMaterial = r.TerrainMaterial, SidewalkWidth = r.SidewalkWidth, VegetationDensity = r.VegetationDensity, Railing = r.Railing, Bridge = r.Bridge, BridgeHeight = r.BridgeHeight, BridgeType = r.BridgeType, RailingType = r.RailingType, DividerType = r.DividerType, Surface = r.Surface, CustomTexture = r.CustomTexture, Tint = r.TintHex, TexScale = r.TexScale, TerrainTexture = r.TerrainTexture, TerrainTint = r.TerrainTintHex, TerrainTexScale = r.TerrainTexScale, SideObjectName = r.SideObjectName, SideSpacing = r.SideSpacing, SideOffset = r.SideOffset, SideScale = r.SideScale, SideRotation = r.SideRotation, SideMode = r.SideMode, SideFaceRoad = r.SideFaceRoad, SideJitter = r.SideJitter, Flags = r.Flags, ViewDistance = r.ViewDistance, MarkCenter = r.MarkCenter, MarkCenterColor = r.MarkCenterColor, MarkEdge = r.MarkEdge, MarkEdgeColor = r.MarkEdgeColor, MarkLanes = r.MarkLanes, MarkArrows = r.MarkArrows, MarkArrowInterval = r.MarkArrowInterval, MarkStopLine = r.MarkStopLine });
+            dto.Roads.Add(new RoadDto { Name = r.Name, Width = r.Width, Nodes = r.Nodes.Select(V).ToList(), TerrainSize = r.TerrainSize, TerrainProfile = r.TerrainProfile, TerrainMaterial = r.TerrainMaterial, SidewalkWidth = r.SidewalkWidth, VegetationDensity = r.VegetationDensity, Railing = r.Railing, Bridge = r.Bridge, BridgeHeight = r.BridgeHeight, BridgeType = r.BridgeType, RailingType = r.RailingType, DividerType = r.DividerType, Surface = r.Surface, CustomTexture = r.CustomTexture, Tint = r.TintHex, TexScale = r.TexScale, TerrainTexture = r.TerrainTexture, TerrainTint = r.TerrainTintHex, TerrainTexScale = r.TerrainTexScale, SideObjectName = r.SideObjectName, SideSpacing = r.SideSpacing, SideOffset = r.SideOffset, SideScale = r.SideScale, SideRotation = r.SideRotation, SideMode = r.SideMode, SideFaceRoad = r.SideFaceRoad, SideJitter = r.SideJitter, Flags = r.Flags, ViewDistance = r.ViewDistance, MarkCenter = r.MarkCenter, MarkCenterColor = r.MarkCenterColor, MarkEdge = r.MarkEdge, MarkEdgeColor = r.MarkEdgeColor, MarkLanes = r.MarkLanes, MarkArrows = r.MarkArrows, MarkArrowInterval = r.MarkArrowInterval, MarkStopLine = r.MarkStopLine, LaneCount = r.LaneCount, LaneWidth = r.LaneWidth, ShoulderWidth = r.ShoulderWidth, WidthFromLanes = r.WidthFromLanes, LaneArrowsPerLane = r.LaneArrowsPerLane, BankAngleDeg = r.BankAngleDeg, AutoBank = r.AutoBank, Hidden = r.Hidden, Locked = r.Locked, Layer = r.Layer, GroupId = r.GroupId,
+                Markings = r.Markings?.Select(m => new MarkingDto { Id = m.Id, Type = m.Type, Color = m.Color, Side = m.Side, Width = m.Width, DashOn = m.DashOn, DashOff = m.DashOff, Offset = m.Offset, StartDist = m.StartDist, EndDist = m.EndDist, Interval = m.Interval, Scale = m.Scale, Opacity = m.Opacity, Worn = m.Worn, Reflective = m.Reflective, Reverse = m.Reverse }).ToList(),
+                RoadClass = r.RoadClass, LaneConfig = r.LaneConfig, Divided = r.Divided, MedianWidth = r.MedianWidth, MedianBarrier = r.MedianBarrier, Lanes = r.Lanes?.Select(l => new LaneDto { Type = l.Type, Width = l.Width, Direction = l.Direction, SpeedLimit = l.SpeedLimit, Enabled = l.Enabled, Color = l.ColorHex }).ToList(), ShoulderLeft = r.ShoulderLeft, ShoulderRight = r.ShoulderRight, CurbWidth = r.CurbWidth, DrainageWidth = r.DrainageWidth, CyclePathWidth = r.CyclePathWidth, BusBayWidth = r.BusBayWidth, NodeWidthScales = r.NodeWidthScales, WornAmount = r.WornAmount, Wetness = r.Wetness, EmbankmentHeight = r.EmbankmentHeight, CutSlope = r.CutSlope, FillSlope = r.FillSlope, Roadside = r.Roadside?.Select(e => new RoadsideDto { Id = e.Id, Type = e.Type, Side = e.Side, Offset = e.Offset, Spacing = e.Spacing, StartDist = e.StartDist, EndDist = e.EndDist, Density = e.Density, Jitter = e.Jitter, RandomScale = e.RandomScale, RandomRotation = e.RandomRotation, HeightOffset = e.HeightOffset, Scale = e.Scale }).ToList() });
         foreach (var pa in _patches)
             dto.Patches.Add(new PatchDto { Name = pa.Name, Center = V(pa.Center), SizeX = pa.SizeX, SizeZ = pa.SizeZ,
-                RotationY = pa.RotationY, Heights = pa.Heights, MaterialName = pa.MaterialName, VegetationDensity = pa.VegetationDensity, Tessellation = pa.Tessellation, NoisePower = pa.NoisePower, CustomTexture = pa.CustomTexture, Tint = pa.TintHex, TexScale = pa.TexScale });
+                RotationY = pa.RotationY, Heights = pa.Heights, MaterialName = pa.MaterialName, VegetationDensity = pa.VegetationDensity, Tessellation = pa.Tessellation, NoisePower = pa.NoisePower, CustomTexture = pa.CustomTexture, Tint = pa.TintHex, TexScale = pa.TexScale, Hidden = pa.Hidden, Locked = pa.Locked, Layer = pa.Layer, GroupId = pa.GroupId });
         foreach (var pf in _prefabs)
             dto.Prefabs.Add(new PrefabDto { Name = pf.Name, Type = pf.Type, Center = V(pf.Center),
-                RotationY = pf.RotationY, ArmLength = pf.ArmLength, RoadWidth = pf.RoadWidth, Semaphores = pf.Semaphores, NodeTerrainSize = pf.NodeTerrainSize, Surface = pf.Surface, CustomTexture = pf.CustomTexture, Tint = pf.TintHex, TexScale = pf.TexScale });
+                RotationY = pf.RotationY, ArmLength = pf.ArmLength, RoadWidth = pf.RoadWidth, Semaphores = pf.Semaphores, NodeTerrainSize = pf.NodeTerrainSize, Surface = pf.Surface, CustomTexture = pf.CustomTexture, Tint = pf.TintHex, TexScale = pf.TexScale, IntersectionMarkings = pf.IntersectionMarkings, Hidden = pf.Hidden, Locked = pf.Locked, Layer = pf.Layer, GroupId = pf.GroupId });
         foreach (var d in _assetDefs)
         {
-            var ad = new AssetDefDto { Name = d.Name, Category = d.Category, RelPath = d.RelPath, Format = d.Format, Scale = d.Scale, TexturePath = d.TexturePath, Tint = d.TintHex, TexScale = d.TexScale, Entry = d.HasEntry ? V(d.EntryPoint) : null, Exit = d.HasExit ? V(d.ExitPoint) : null };
+            if (string.IsNullOrEmpty(d.FileHash)) StampAssetVersion(d);
+            var ad = new AssetDefDto { Name = d.Name, Category = d.Category, RelPath = d.RelPath, Format = d.Format, Scale = d.Scale, TexturePath = d.TexturePath, Tint = d.TintHex, TexScale = d.TexScale, Entry = d.HasEntry ? V(d.EntryPoint) : null, Exit = d.HasExit ? V(d.ExitPoint) : null, Lod1Name = d.Lod1Name ?? "", Lod2Name = d.Lod2Name ?? "", Lod1Dist = d.Lod1Dist, Lod2Dist = d.Lod2Dist, Pivot = V(d.PivotOffset), FileHash = d.FileHash ?? "", FileModifiedUtc = d.FileModifiedUtc ?? "", FileSize = d.FileSize };
             foreach (var pt in d.Points)
                 ad.Points.Add(new PointDto { Name = pt.Name, Kind = pt.Kind, Pos = V(pt.Pos) });
+            foreach (var slot in d.MaterialSlots)
+                ad.MaterialSlots.Add(new MaterialSlotDto { Index = slot.Index, TexturePath = slot.TexturePath ?? "", Tint = slot.TintHex ?? "" });
             dto.AssetDefs.Add(ad);
         }
+        foreach (var t in _terrains) dto.Terrains.Add(TerrainToDto(t));
         foreach (var pa in _placedAssets)
-            dto.PlacedAssets.Add(new PlacedAssetDto { DefName = pa.DefName, Pos = V(pa.Pos), RotY = pa.RotY, Scale = pa.Scale, TexturePath = pa.TexturePath, Tint = pa.TintHex, TexScale = pa.TexScale });
+            dto.PlacedAssets.Add(new PlacedAssetDto { DefName = pa.DefName, Pos = V(pa.Pos), RotY = pa.RotY, Scale = pa.Scale, TexturePath = pa.TexturePath, Tint = pa.TintHex, TexScale = pa.TexScale, Hidden = pa.Hidden, Locked = pa.Locked, Layer = pa.Layer, GroupId = pa.GroupId });
         foreach (var sign in _signs)
-            dto.Signs.Add(new SignDto { Pos = V(sign.Pos), RotY = sign.RotY, Text = sign.Text, TexturePath = sign.TexturePath, Tint = sign.TintHex, TexScale = sign.TexScale });
+            dto.Signs.Add(new SignDto { Pos = V(sign.Pos), RotY = sign.RotY, Text = sign.Text, Template = sign.Template ?? "", Text2 = sign.Text2 ?? "", Size = sign.Size, PoleHeight = sign.PoleHeight, TexturePath = sign.TexturePath, Tint = sign.TintHex, TexScale = sign.TexScale, Hidden = sign.Hidden, Locked = sign.Locked, Layer = sign.Layer, GroupId = sign.GroupId });
+        foreach (var a in _vegAreas)
+            dto.VegAreas.Add(new VegAreaDto { Id = a.Id, Kind = a.Kind, Center = V(a.Center), Radius = a.Radius, Density = a.Density, Species = a.Species, Seed = a.Seed });
         foreach (var w in _waters)
-            dto.Waters.Add(new WaterDto { Name = w.Name, Preset = w.Preset, Pos = V(w.Pos), SizeX = w.SizeX, SizeZ = w.SizeZ, RotY = w.RotY, WaveSpeed = w.WaveSpeed, WaveHeight = w.WaveHeight });
+            dto.Waters.Add(new WaterDto { Name = w.Name, Preset = w.Preset, Pos = V(w.Pos), SizeX = w.SizeX, SizeZ = w.SizeZ, RotY = w.RotY, WaveSpeed = w.WaveSpeed, WaveHeight = w.WaveHeight, Hidden = w.Hidden, Locked = w.Locked, Layer = w.Layer, GroupId = w.GroupId });
         foreach (var trigger in _triggers)
-            dto.Triggers.Add(new TriggerDto { Name = trigger.Name, Type = trigger.Type, Pos = V(trigger.Pos), Size = V(trigger.Size), RotY = trigger.RotY });
+            dto.Triggers.Add(new TriggerDto { Name = trigger.Name, Type = trigger.Type, Pos = V(trigger.Pos), Size = V(trigger.Size), RotY = trigger.RotY, Hidden = trigger.Hidden, Locked = trigger.Locked, Layer = trigger.Layer, GroupId = trigger.GroupId });
         foreach (var crossing in _crossings)
-            dto.Crossings.Add(new CrossingDto { Pos = V(crossing.Pos), RotY = crossing.RotY, Width = crossing.Width, Length = crossing.Length });
+            dto.Crossings.Add(new CrossingDto { Pos = V(crossing.Pos), RotY = crossing.RotY, Width = crossing.Width, Length = crossing.Length, Hidden = crossing.Hidden, Locked = crossing.Locked, Layer = crossing.Layer, GroupId = crossing.GroupId });
+        foreach (var c in _connections)
+            dto.Connections.Add(new ConnectionDto { Id = c.Id, Type = c.Type, MainRoad = c.MainRoad, ConnectingRoad = c.ConnectingRoad, Side = c.Side, StartDistance = c.StartDistance, LaneLength = c.LaneLength, TaperLength = c.TaperLength, MergeAngle = c.MergeAngle, LateralOffset = c.LateralOffset, LaneWidth = c.LaneWidth, GoreWidth = c.GoreWidth, GoreLength = c.GoreLength, MainLaneCount = c.MainLaneCount, RampLaneCount = c.RampLaneCount, MergeTargetLane = c.MergeTargetLane, AccelLaneWidth = c.AccelLaneWidth, ShoulderWidth = c.ShoulderWidth, MergeStart = c.MergeStart, MergeEnd = c.MergeEnd, ConnectKind = c.ConnectKind, PresetName = c.PresetName, RampWidth = c.RampWidth, RampRadius = c.RampRadius, EntryCurveLength = c.EntryCurveLength, ExitCurveLength = c.ExitCurveLength, RampGradient = c.RampGradient, RampElevation = c.RampElevation, Superelevation = c.Superelevation, SidewalkWidth = c.SidewalkWidth, AccelEnabled = c.AccelEnabled, AccelOffset = c.AccelOffset, ParallelDistance = c.ParallelDistance, GoreEnabled = c.GoreEnabled, ChevronAngle = c.ChevronAngle, ChevronSpacing = c.ChevronSpacing, ChevronWidth = c.ChevronWidth, AutoMarkings = c.AutoMarkings });
         return JsonSerializer.Serialize(dto, new JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -2283,7 +2763,9 @@ public partial class Main : Node3D
         dto.Objects ??= new(); dto.Roads ??= new(); dto.Patches ??= new();
         dto.Prefabs ??= new(); dto.AssetDefs ??= new(); dto.PlacedAssets ??= new();
         dto.Signs ??= new(); dto.Triggers ??= new(); dto.Waters ??= new(); dto.Crossings ??= new();
+        dto.Terrains ??= new(); dto.VegAreas ??= new(); dto.Connections ??= new();
         DetachGizmo();
+        _selectedTerrain = null;
         _selectedAsset = null; _selectedSign = null;
         _selectedTrigger = null; _selectedWater = null;
         foreach (var c in _objectsRoot.GetChildren()) { _objectsRoot.RemoveChild(c); c.Free(); }
@@ -2296,25 +2778,32 @@ public partial class Main : Node3D
             var o = MakeBox(d.Name ?? "Box", V(d.BoxSize), V(d.Pos), col, d.ItemType ?? "Model");
             o.GlobalRotationDegrees = V(d.Rot);
             o.Scale = V(d.Scale);
+            SetBoxFlags(o, d.Hidden, d.Locked, d.Layer, d.GroupId);
         }
         _roads.Clear();
         foreach (var d in dto.Roads)
-            _roads.Add(new RoadData { Name = d.Name, Width = d.Width, Nodes = (d.Nodes ?? new()).Select(V).ToList(), TerrainSize = d.TerrainSize, TerrainProfile = d.TerrainProfile ?? "Plain", SidewalkWidth = d.SidewalkWidth, VegetationDensity = d.VegetationDensity, Railing = d.Railing, Bridge = d.Bridge, BridgeHeight = d.BridgeHeight, BridgeType = d.BridgeType ?? "Beam", RailingType = d.RailingType ?? "W-Beam", DividerType = d.DividerType ?? "None", Surface = d.Surface ?? "Asphalt", CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale, TerrainTexture = d.TerrainTexture ?? "", TerrainTintHex = d.TerrainTint ?? "", TerrainTexScale = d.TerrainTexScale == 0 ? 1 : d.TerrainTexScale, TerrainMaterial = d.TerrainMaterial ?? "Grass", SideObjectName = d.SideObjectName ?? "", SideSpacing = d.SideSpacing == 0 ? 25 : d.SideSpacing, SideOffset = d.SideOffset, SideScale = d.SideScale == 0 ? 1 : d.SideScale, SideRotation = d.SideRotation, SideMode = d.SideMode ?? "Both", SideFaceRoad = d.SideFaceRoad, SideJitter = d.SideJitter, Flags = d.Flags ?? "", ViewDistance = d.ViewDistance == 0 ? 800 : d.ViewDistance, MarkCenter = d.MarkCenter ?? "Solid", MarkCenterColor = d.MarkCenterColor ?? "Yellow", MarkEdge = d.MarkEdge, MarkEdgeColor = d.MarkEdgeColor ?? "White", MarkLanes = d.MarkLanes, MarkArrows = d.MarkArrows ?? "None", MarkArrowInterval = d.MarkArrowInterval == 0 ? 50 : d.MarkArrowInterval, MarkStopLine = d.MarkStopLine });
+            _roads.Add(new RoadData { Name = d.Name, Width = d.Width, Nodes = (d.Nodes ?? new()).Select(V).ToList(), TerrainSize = d.TerrainSize, TerrainProfile = d.TerrainProfile ?? "Plain", SidewalkWidth = d.SidewalkWidth, VegetationDensity = d.VegetationDensity, Railing = d.Railing, Bridge = d.Bridge, BridgeHeight = d.BridgeHeight, BridgeType = d.BridgeType ?? "Beam", RailingType = d.RailingType ?? "W-Beam", DividerType = d.DividerType ?? "None", Surface = d.Surface ?? "Asphalt", CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale, TerrainTexture = d.TerrainTexture ?? "", TerrainTintHex = d.TerrainTint ?? "", TerrainTexScale = d.TerrainTexScale == 0 ? 1 : d.TerrainTexScale, TerrainMaterial = d.TerrainMaterial ?? "Grass", SideObjectName = d.SideObjectName ?? "", SideSpacing = d.SideSpacing == 0 ? 25 : d.SideSpacing, SideOffset = d.SideOffset, SideScale = d.SideScale == 0 ? 1 : d.SideScale, SideRotation = d.SideRotation, SideMode = d.SideMode ?? "Both", SideFaceRoad = d.SideFaceRoad, SideJitter = d.SideJitter, Flags = d.Flags ?? "", ViewDistance = d.ViewDistance == 0 ? 800 : d.ViewDistance, MarkCenter = d.MarkCenter ?? "Solid", MarkCenterColor = d.MarkCenterColor ?? "Yellow", MarkEdge = d.MarkEdge, MarkEdgeColor = d.MarkEdgeColor ?? "White", MarkLanes = d.MarkLanes, MarkArrows = d.MarkArrows ?? "None", MarkArrowInterval = d.MarkArrowInterval == 0 ? 50 : d.MarkArrowInterval, MarkStopLine = d.MarkStopLine, LaneCount = d.LaneCount, LaneWidth = d.LaneWidth == 0 ? 3.5f : Mathf.Clamp(d.LaneWidth, 2.5f, 4f), ShoulderWidth = Mathf.Clamp(d.ShoulderWidth, 0f, 5f), WidthFromLanes = d.WidthFromLanes, LaneArrowsPerLane = d.LaneArrowsPerLane, BankAngleDeg = Mathf.Clamp(d.BankAngleDeg, -15f, 15f), AutoBank = d.AutoBank, Hidden = d.Hidden, Locked = d.Locked, Layer = NormLayer(d.Layer), GroupId = d.GroupId ?? "",
+                Markings = d.Markings?.Select(m => new MarkingEntry { Id = string.IsNullOrEmpty(m.Id) ? Guid.NewGuid().ToString("N")[..8] : m.Id, Type = m.Type ?? "CenterBroken", Color = m.Color ?? "White", Side = m.Side ?? "Both", Width = m.Width <= 0 ? 0.16f : m.Width, DashOn = m.DashOn, DashOff = m.DashOff, Offset = m.Offset, StartDist = m.StartDist, EndDist = m.EndDist, Interval = m.Interval, Scale = m.Scale <= 0 ? 1f : m.Scale, Opacity = m.Opacity <= 0 ? 1f : m.Opacity, Worn = m.Worn, Reflective = m.Reflective, Reverse = m.Reverse }).ToList(),
+                RoadClass = d.RoadClass ?? "", LaneConfig = d.LaneConfig ?? "", Divided = d.Divided, MedianWidth = Mathf.Clamp(d.MedianWidth, 0f, 12f), MedianBarrier = d.MedianBarrier, Lanes = d.Lanes?.Select(l => new LaneDef { Type = LaneTypes.Contains(l.Type) ? l.Type : "Driving", Width = Mathf.Clamp(l.Width <= 0 ? LaneDefaultWidth(l.Type) : l.Width, 0.8f, 6f), Direction = l.Direction ?? "Forward", SpeedLimit = l.SpeedLimit, Enabled = l.Enabled, ColorHex = l.Color ?? "" }).ToList(), ShoulderLeft = d.ShoulderLeft, ShoulderRight = d.ShoulderRight, CurbWidth = d.CurbWidth, DrainageWidth = d.DrainageWidth, CyclePathWidth = d.CyclePathWidth, BusBayWidth = d.BusBayWidth, NodeWidthScales = d.NodeWidthScales, WornAmount = Mathf.Clamp(d.WornAmount, 0f, 1f), Wetness = Mathf.Clamp(d.Wetness, 0f, 1f), EmbankmentHeight = d.EmbankmentHeight, CutSlope = d.CutSlope <= 0 ? 1.5f : d.CutSlope, FillSlope = d.FillSlope <= 0 ? 2f : d.FillSlope, Roadside = d.Roadside?.Select(e => new RoadsideEntry { Id = string.IsNullOrEmpty(e.Id) ? Guid.NewGuid().ToString("N")[..8] : e.Id, Type = e.Type ?? "GuardrailWBeam", Side = e.Side ?? "Both", Offset = e.Offset, Spacing = e.Spacing, StartDist = e.StartDist, EndDist = e.EndDist, Density = e.Density <= 0 ? 1f : e.Density, Jitter = e.Jitter, RandomScale = e.RandomScale, RandomRotation = e.RandomRotation, HeightOffset = e.HeightOffset, Scale = e.Scale <= 0 ? 1f : e.Scale }).ToList() });
         _currentRoad = _roads.LastOrDefault();
+        _connections.Clear();
+        foreach (var d in dto.Connections)
+            _connections.Add(new RoadConnection { Id = string.IsNullOrEmpty(d.Id) ? Guid.NewGuid().ToString("N")[..8] : d.Id, Type = ConnectionTypes.Contains(d.Type) ? d.Type : "Acceleration", MainRoad = d.MainRoad ?? "", ConnectingRoad = d.ConnectingRoad ?? "", Side = d.Side == "Left" ? "Left" : "Right", StartDistance = d.StartDistance, LaneLength = d.LaneLength <= 0 ? 90f : d.LaneLength, TaperLength = d.TaperLength <= 0 ? 45f : d.TaperLength, MergeAngle = d.MergeAngle, LateralOffset = d.LateralOffset, LaneWidth = d.LaneWidth <= 0 ? 3.5f : d.LaneWidth, GoreWidth = d.GoreWidth <= 0 ? 1.6f : d.GoreWidth, GoreLength = d.GoreLength, MainLaneCount = d.MainLaneCount, RampLaneCount = d.RampLaneCount <= 0 ? 1 : d.RampLaneCount, MergeTargetLane = d.MergeTargetLane, AccelLaneWidth = d.AccelLaneWidth, ShoulderWidth = d.ShoulderWidth, MergeStart = d.MergeStart, MergeEnd = d.MergeEnd, ConnectKind = d.ConnectKind ?? "", PresetName = d.PresetName ?? "", RampWidth = d.RampWidth <= 0 ? 7f : d.RampWidth, RampRadius = d.RampRadius <= 0 ? 120f : d.RampRadius, EntryCurveLength = d.EntryCurveLength, ExitCurveLength = d.ExitCurveLength, RampGradient = d.RampGradient, RampElevation = d.RampElevation, Superelevation = d.Superelevation, SidewalkWidth = d.SidewalkWidth, AccelEnabled = d.AccelEnabled, AccelOffset = d.AccelOffset, ParallelDistance = d.ParallelDistance, GoreEnabled = d.GoreEnabled, ChevronAngle = d.ChevronAngle <= 0 ? 45f : d.ChevronAngle, ChevronSpacing = d.ChevronSpacing <= 0 ? 6f : d.ChevronSpacing, ChevronWidth = d.ChevronWidth <= 0 ? 0.45f : d.ChevronWidth, AutoMarkings = d.AutoMarkings });
         RebuildRoads();
+        RebuildConnections();
         _patches.Clear();
         if (dto.Patches != null)
             foreach (var d in dto.Patches)
                 _patches.Add(new PatchData { Name = d.Name, Center = V(d.Center), SizeX = d.SizeX, SizeZ = d.SizeZ,
                     RotationY = d.RotationY, Heights = d.Heights != null && d.Heights.Length == 9 ? d.Heights : new float[9],
-                    MaterialName = d.MaterialName ?? "Grass", VegetationDensity = d.VegetationDensity, Tessellation = d.Tessellation == 0 ? 20 : d.Tessellation, NoisePower = d.NoisePower, CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale });
+                    MaterialName = d.MaterialName ?? "Grass", VegetationDensity = d.VegetationDensity, Tessellation = d.Tessellation == 0 ? 20 : d.Tessellation, NoisePower = d.NoisePower, CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale, Hidden = d.Hidden, Locked = d.Locked, Layer = NormLayer(d.Layer), GroupId = d.GroupId ?? "" });
         _currentPatch = _patches.LastOrDefault();
         RebuildPatches();
         _prefabs.Clear();
         if (dto.Prefabs != null)
             foreach (var d in dto.Prefabs)
                 _prefabs.Add(new PrefabData { Name = d.Name, Type = d.Type ?? "Cross", Center = V(d.Center),
-                    RotationY = d.RotationY, ArmLength = d.ArmLength, RoadWidth = d.RoadWidth, Semaphores = d.Semaphores, NodeTerrainSize = d.NodeTerrainSize != null && d.NodeTerrainSize.Length == 4 ? d.NodeTerrainSize : new float[] { 10, 10, 10, 10 }, Surface = d.Surface ?? "Asphalt", CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale });
+                    RotationY = d.RotationY, ArmLength = d.ArmLength, RoadWidth = d.RoadWidth, Semaphores = d.Semaphores, NodeTerrainSize = d.NodeTerrainSize != null && d.NodeTerrainSize.Length == 4 ? d.NodeTerrainSize : new float[] { 10, 10, 10, 10 }, Surface = d.Surface ?? "Asphalt", CustomTexture = d.CustomTexture ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale, IntersectionMarkings = d.IntersectionMarkings, Hidden = d.Hidden, Locked = d.Locked, Layer = NormLayer(d.Layer), GroupId = d.GroupId ?? "" });
         _currentPrefab = _prefabs.LastOrDefault();
         RebuildPrefabs();
         if (dto.AssetDefs != null && dto.AssetDefs.Count > 0)
@@ -2322,7 +2811,10 @@ public partial class Main : Node3D
             _assetDefs.Clear();
             foreach (var d in dto.AssetDefs)
             {
-                var def = new AssetDef { Name = d.Name, Category = d.Category, RelPath = d.RelPath, Format = d.Format, Scale = d.Scale, TexturePath = d.TexturePath ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale, EntryPoint = d.Entry != null ? V(d.Entry) : Vector3.Zero, ExitPoint = d.Exit != null ? V(d.Exit) : Vector3.Zero, HasEntry = d.Entry != null, HasExit = d.Exit != null };
+                var def = new AssetDef { Name = d.Name, Category = d.Category, RelPath = d.RelPath, Format = d.Format, Scale = d.Scale, TexturePath = d.TexturePath ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale, EntryPoint = d.Entry != null ? V(d.Entry) : Vector3.Zero, ExitPoint = d.Exit != null ? V(d.Exit) : Vector3.Zero, HasEntry = d.Entry != null, HasExit = d.Exit != null, Lod1Name = d.Lod1Name ?? "", Lod2Name = d.Lod2Name ?? "", Lod1Dist = d.Lod1Dist <= 0 ? 120f : d.Lod1Dist, Lod2Dist = d.Lod2Dist <= 0 ? 300f : d.Lod2Dist, PivotOffset = V(d.Pivot), FileHash = d.FileHash ?? "", FileModifiedUtc = d.FileModifiedUtc ?? "", FileSize = d.FileSize };
+                if (d.MaterialSlots != null)
+                    foreach (var slot in d.MaterialSlots)
+                        def.MaterialSlots.Add(new MaterialSlot { Index = slot.Index, TexturePath = slot.TexturePath ?? "", TintHex = slot.Tint ?? "" });
                 if (d.Points != null && d.Points.Count > 0)
                 {
                     foreach (var pt in d.Points)
@@ -2341,7 +2833,11 @@ public partial class Main : Node3D
             foreach (var d in dto.PlacedAssets)
             {
                 var def = _assetDefs.FirstOrDefault(x => x.Name == d.DefName);
-                if (def != null) PlaceAsset(def, V(d.Pos), d.RotY, d.Scale, d.TexturePath ?? "", d.Tint ?? "", d.TexScale);
+                if (def != null)
+                {
+                    var placed = PlaceAsset(def, V(d.Pos), d.RotY, d.Scale, d.TexturePath ?? "", d.Tint ?? "", d.TexScale);
+                    if (placed != null) { placed.Hidden = d.Hidden; placed.Locked = d.Locked; placed.Layer = NormLayer(d.Layer); placed.GroupId = d.GroupId ?? ""; }
+                }
             }
         _batchPlacing = false;
         RefreshAssetList();
@@ -2354,7 +2850,7 @@ public partial class Main : Node3D
         if (dto.Triggers != null)
             foreach (var d in dto.Triggers)
             {
-                var trigger = new TriggerData { Name = d.Name ?? "Trigger", Type = d.Type ?? "Area", Pos = V(d.Pos), Size = d.Size != null ? V(d.Size) : new Vector3(20, 6, 20), RotY = d.RotY };
+                var trigger = new TriggerData { Name = d.Name ?? "Trigger", Type = d.Type ?? "Area", Pos = V(d.Pos), Size = d.Size != null ? V(d.Size) : new Vector3(20, 6, 20), RotY = d.RotY, Hidden = d.Hidden, Locked = d.Locked, Layer = NormLayer(d.Layer), GroupId = d.GroupId ?? "" };
                 _triggers.Add(trigger);
                 RebuildTrigger(trigger);
             }
@@ -2364,14 +2860,14 @@ public partial class Main : Node3D
         if (dto.Waters != null)
             foreach (var d in dto.Waters)
             {
-                var water = new WaterData { Name = d.Name ?? "Water", Preset = d.Preset ?? "Pond", Pos = V(d.Pos), SizeX = d.SizeX == 0 ? 40 : d.SizeX, SizeZ = d.SizeZ == 0 ? 30 : d.SizeZ, RotY = d.RotY, WaveSpeed = d.WaveSpeed, WaveHeight = d.WaveHeight };
+                var water = new WaterData { Name = d.Name ?? "Water", Preset = d.Preset ?? "Pond", Pos = V(d.Pos), SizeX = d.SizeX == 0 ? 40 : d.SizeX, SizeZ = d.SizeZ == 0 ? 30 : d.SizeZ, RotY = d.RotY, WaveSpeed = d.WaveSpeed, WaveHeight = d.WaveHeight, Hidden = d.Hidden, Locked = d.Locked, Layer = NormLayer(d.Layer), GroupId = d.GroupId ?? "" };
                 _waters.Add(water);
                 RebuildWater(water);
             }
         if (dto.Signs != null)
             foreach (var d in dto.Signs)
             {
-                var sign = new SignData { Pos = V(d.Pos), RotY = d.RotY, Text = d.Text ?? "Sign", TexturePath = d.TexturePath ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale };
+                var sign = new SignData { Pos = V(d.Pos), RotY = d.RotY, Text = d.Text ?? "Sign", Template = d.Template ?? "", Text2 = d.Text2 ?? "", Size = d.Size <= 0 ? 1f : d.Size, PoleHeight = d.PoleHeight <= 0 ? 3f : d.PoleHeight, TexturePath = d.TexturePath ?? "", TintHex = d.Tint ?? "", TexScale = d.TexScale == 0 ? 1 : d.TexScale, Hidden = d.Hidden, Locked = d.Locked, Layer = NormLayer(d.Layer), GroupId = d.GroupId ?? "" };
                 _signs.Add(sign);
                 RebuildSign(sign);
             }
@@ -2380,11 +2876,28 @@ public partial class Main : Node3D
         _selectedCrossing = null;
         foreach (var d in dto.Crossings)
         {
-            var crossing = new CrossingData { Pos = V(d.Pos), RotY = d.RotY, Width = d.Width == 0 ? 7 : d.Width, Length = d.Length == 0 ? 3 : d.Length };
+            var crossing = new CrossingData { Pos = V(d.Pos), RotY = d.RotY, Width = d.Width == 0 ? 7 : d.Width, Length = d.Length == 0 ? 3 : d.Length, Hidden = d.Hidden, Locked = d.Locked, Layer = NormLayer(d.Layer), GroupId = d.GroupId ?? "" };
             _crossings.Add(crossing);
             RebuildCrossing(crossing);
         }
+        foreach (var t in _terrains) t.Node?.Free();
+        _terrains.Clear();
+        _currentTerrain = null;
+        foreach (var d in dto.Terrains)
+        {
+            var terrain = TerrainFromDto(d);
+            _terrains.Add(terrain);
+            RebuildTerrain(terrain);
+        }
+        _currentTerrain = _terrains.LastOrDefault();
+        RefreshTerrainPanel();
+        _vegAreas.Clear();
+        foreach (var d in dto.VegAreas)
+            _vegAreas.Add(new VegAreaData { Id = string.IsNullOrEmpty(d.Id) ? Guid.NewGuid().ToString("N")[..8] : d.Id, Kind = d.Kind ?? "Tree", Center = V(d.Center), Radius = d.Radius <= 0 ? 12f : d.Radius, Density = d.Density <= 0 ? 1f : d.Density, Species = d.Species ?? "Mix", Seed = d.Seed });
+        RebuildVegAreas();
+        ClearMultiSelection(silent: true);
         UpdateStreaming(true);
+        MarkHierarchyDirty();
     }
 
     void PushUndo()

@@ -36,21 +36,17 @@ public partial class Main
         return mi;
     }
 
-    static Vector3 SideAt(List<Vector3> pts, int i, float off, float up)
-    {
-        var dir = pts[Math.Min(i + 1, pts.Count - 1)] - pts[Math.Max(i - 1, 0)];
-        dir.Y = 0;
-        dir = dir.Length() > 0.001f ? dir.Normalized() : Vector3.Forward;
-        var side = new Vector3(-dir.Z, 0, dir.X);
-        return pts[i] + side * off + Vector3.Up * up;
-    }
+    Vector3 SideAt(List<Vector3> pts, int i, float off, float up,
+        RoadData road = null) =>
+        RoadPointAt(pts, i, off, up,
+            road != null ? RoadBankAt(road, pts, i) : 0f);
 
     void BuildBridgeTypeExtras(Node3D holder, RoadData road, List<Vector3> pts)
     {
         float half = road.Width / 2f;
         var steel = new StandardMaterial3D { AlbedoColor = new Color(0.32f, 0.38f, 0.45f), Metallic = 0.65f, Roughness = 0.4f };
         var cableMat = new StandardMaterial3D { AlbedoColor = new Color(0.18f, 0.2f, 0.24f), Metallic = 0.7f, Roughness = 0.35f };
-        var concrete = NoiseMat(new Color(0.52f, 0.52f, 0.55f), new Color(0.66f, 0.66f, 0.69f), 0.6f, 0.35f, 0.9f);
+        var concrete = ConcreteMat(Colors.White);
         int n = pts.Count;
         switch (road.BridgeType)
         {
@@ -62,13 +58,13 @@ public partial class Main
                     {
                         float t = i / (float)(n - 1);
                         float archY = Mathf.Sin(t * Mathf.Pi) * (road.BridgeHeight * 0.75f) - 1.2f;
-                        var p = SideAt(pts, i, sign * (half - 0.3f), 0);
+                        var p = SideAt(pts, i, sign * (half - 0.3f), 0, road);
                         p.Y = Mathf.Max(archY, 0.2f);
                         if (i > 0) holder.AddChild(TubeBetween(prev, p, 0.32f, steel));
                         prev = p;
                         if (i % 4 == 0 && pts[i].Y - p.Y > 0.6f)
                         {
-                            var top = SideAt(pts, i, sign * (half - 0.3f), -0.4f);
+                            var top = SideAt(pts, i, sign * (half - 0.3f), -0.4f, road);
                             holder.AddChild(TubeBetween(p, top, 0.09f, steel));
                         }
                     }
@@ -80,8 +76,8 @@ public partial class Main
                 var towerTops = new List<(Vector3 left, Vector3 right)>();
                 foreach (int ti in towerIdx)
                 {
-                    var l = SideAt(pts, ti, -(half + 0.4f), 0);
-                    var r = SideAt(pts, ti, half + 0.4f, 0);
+                    var l = SideAt(pts, ti, -(half + 0.4f), 0, road);
+                    var r = SideAt(pts, ti, half + 0.4f, 0, road);
                     foreach (var basePos in new[] { l, r })
                     {
                         var topPos = new Vector3(basePos.X, towerH, basePos.Z);
@@ -97,10 +93,10 @@ public partial class Main
                     // main cable: anchor -> tower -> sag -> tower -> anchor
                     var anchors = new List<Vector3>
                     {
-                        SideAt(pts, 0, sign * (half + 0.4f), 0.5f),
+                        SideAt(pts, 0, sign * (half + 0.4f), 0.5f, road),
                         sign < 0 ? towerTops[0].left : towerTops[0].right,
                         sign < 0 ? towerTops[1].left : towerTops[1].right,
-                        SideAt(pts, n - 1, sign * (half + 0.4f), 0.5f)
+                        SideAt(pts, n - 1, sign * (half + 0.4f), 0.5f, road)
                     };
                     var cablePts = new List<Vector3>();
                     for (int seg = 0; seg < 3; seg++)
@@ -118,7 +114,7 @@ public partial class Main
                     {
                         float t = i / (float)(n - 1);
                         int ci = Mathf.Clamp((int)(t * (cablePts.Count - 1)), 0, cablePts.Count - 1);
-                        var deck = SideAt(pts, i, sign * (half + 0.2f), 0);
+                        var deck = SideAt(pts, i, sign * (half + 0.2f), 0, road);
                         if (cablePts[ci].Y - deck.Y > 0.8f)
                             holder.AddChild(TubeBetween(cablePts[ci], deck, 0.035f, cableMat));
                     }
@@ -132,8 +128,8 @@ public partial class Main
                     acc += pts[i].DistanceTo(pts[i - 1]);
                     if (acc < 10f || pts[i].Y < 0.8f) continue;
                     acc = 0;
-                    var l = SideAt(pts, i, -(half - 1f), 0);
-                    var r = SideAt(pts, i, half - 1f, 0);
+                    var l = SideAt(pts, i, -(half - 1f), 0, road);
+                    var r = SideAt(pts, i, half - 1f, 0, road);
                     foreach (var bp in new[] { l, r })
                         holder.AddChild(TubeBetween(new Vector3(bp.X, 0, bp.Z),
                             new Vector3(bp.X, pts[i].Y - 0.6f, bp.Z), 0.55f, concrete));
@@ -149,8 +145,8 @@ public partial class Main
                     accB += pts[i].DistanceTo(pts[i - 1]);
                     if (accB < 8f) continue;
                     accB = 0;
-                    var l = SideAt(pts, i, -half, -1.15f);
-                    var r = SideAt(pts, i, half, -1.15f);
+                    var l = SideAt(pts, i, -half, -1.15f, road);
+                    var r = SideAt(pts, i, half, -1.15f, road);
                     holder.AddChild(TubeBetween(l, r, 0.28f, concrete));
                 }
                 break;
@@ -160,7 +156,7 @@ public partial class Main
     void BuildRailingVariant(Node3D holder, RoadData road, List<Vector3> pts)
     {
         var steel = new StandardMaterial3D { AlbedoColor = new Color(0.75f, 0.78f, 0.82f), Metallic = 0.6f, Roughness = 0.4f, CullMode = BaseMaterial3D.CullModeEnum.Disabled };
-        var concrete = NoiseMat(new Color(0.6f, 0.6f, 0.62f), new Color(0.72f, 0.72f, 0.74f), 0.6f, 0.3f, 0.9f);
+        var concrete = ConcreteMat(new Color(1.08f,1.08f,1.08f));
         foreach (int sign in new[] { -1, 1 })
         {
             float off = sign * (road.Width / 2f + 0.6f);
@@ -168,33 +164,33 @@ public partial class Main
             {
                 case "K-Rail":
                     // jersey barrier profile: wide base, narrow top
-                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off - sign * 0.3f, off + sign * 0.3f, 0.02f, 0.02f), MaterialOverride = concrete });
-                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off - sign * 0.3f, off - sign * 0.14f, 0.02f, 0.55f), MaterialOverride = concrete });
-                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off + sign * 0.3f, off + sign * 0.14f, 0.02f, 0.55f), MaterialOverride = concrete });
-                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off - sign * 0.14f, off + sign * 0.14f, 0.82f, 0.82f), MaterialOverride = concrete });
-                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off - sign * 0.14f, off - sign * 0.14f, 0.55f, 0.82f), MaterialOverride = concrete });
-                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off + sign * 0.14f, off + sign * 0.14f, 0.55f, 0.82f), MaterialOverride = concrete });
+                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off - sign * 0.3f, off + sign * 0.3f, 0.02f, 0.02f, road), MaterialOverride = concrete });
+                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off - sign * 0.3f, off - sign * 0.14f, 0.02f, 0.55f, road), MaterialOverride = concrete });
+                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off + sign * 0.3f, off + sign * 0.14f, 0.02f, 0.55f, road), MaterialOverride = concrete });
+                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off - sign * 0.14f, off + sign * 0.14f, 0.82f, 0.82f, road), MaterialOverride = concrete });
+                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off - sign * 0.14f, off - sign * 0.14f, 0.55f, 0.82f, road), MaterialOverride = concrete });
+                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off + sign * 0.14f, off + sign * 0.14f, 0.55f, 0.82f, road), MaterialOverride = concrete });
                     break;
                 case "Concrete":
-                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off, off, 0.02f, 0.95f), MaterialOverride = concrete });
-                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off - sign * 0.18f, off + sign * 0.18f, 0.95f, 0.95f), MaterialOverride = concrete });
+                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off, off, 0.02f, 0.95f, road), MaterialOverride = concrete });
+                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off - sign * 0.18f, off + sign * 0.18f, 0.95f, 0.95f, road), MaterialOverride = concrete });
                     break;
                 case "Steel Tube":
                     for (int i = 1; i < pts.Count; i += 2)
                     {
-                        holder.AddChild(TubeBetween(SideAt(pts, i - 1, off, 0.95f), SideAt(pts, i, off, 0.95f), 0.055f, steel));
-                        holder.AddChild(TubeBetween(SideAt(pts, i - 1, off, 0.55f), SideAt(pts, i, off, 0.55f), 0.045f, steel));
+                        holder.AddChild(TubeBetween(SideAt(pts, i - 1, off, 0.95f, road), SideAt(pts, i, off, 0.95f, road), 0.055f, steel));
+                        holder.AddChild(TubeBetween(SideAt(pts, i - 1, off, 0.55f, road), SideAt(pts, i, off, 0.55f, road), 0.045f, steel));
                     }
                     AddRailingPosts(holder, road, pts, off, steel);
                     break;
                 case "Cable":
                     foreach (float h in new[] { 0.35f, 0.6f, 0.85f })
-                        holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off, off + sign * 0.03f, h, h), MaterialOverride = steel });
+                        holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off, off + sign * 0.03f, h, h, road), MaterialOverride = steel });
                     AddRailingPosts(holder, road, pts, off, steel);
                     break;
                 default: // W-Beam: two stacked bands + posts
-                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off, off + sign * 0.1f, 0.62f, 0.78f), MaterialOverride = steel });
-                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off, off + sign * 0.1f, 0.42f, 0.58f), MaterialOverride = steel });
+                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off, off + sign * 0.1f, 0.62f, 0.78f, road), MaterialOverride = steel });
+                    holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off, off + sign * 0.1f, 0.42f, 0.58f, road), MaterialOverride = steel });
                     AddRailingPosts(holder, road, pts, off - sign * 0.12f, steel);
                     break;
             }
@@ -203,14 +199,17 @@ public partial class Main
 
     void AddRailingPosts(Node3D holder, RoadData road, List<Vector3> pts, float off, Material mat)
     {
-        int posts = (int)Mathf.Clamp(RoadLength(road) / 4f, 0, 400);
+        // Post density by quality: High 2.2m spacing reads structural,
+        // Low 4m keeps instance count down on low-end PCs.
+        float spacing = _quality switch { "Low" => 4f, "High" => 2.2f, _ => 3f };
+        int posts = (int)Mathf.Clamp(RoadLength(road) / spacing, 0, 700);
         if (posts <= 0) return;
         var mm = new MultiMesh { TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, Mesh = new BoxMesh { Size = new Vector3(0.14f, 0.95f, 0.14f) } };
         mm.InstanceCount = posts;
         for (int i = 0; i < posts; i++)
         {
             int idx = (int)((i + 0.5f) / posts * (pts.Count - 1));
-            var p = SideAt(pts, idx, off, 0.48f);
+            var p = SideAt(pts, idx, off, 0.48f, road);
             mm.SetInstanceTransform(i, new Transform3D(Basis.Identity, p));
         }
         holder.AddChild(new MultiMeshInstance3D { Multimesh = mm, MaterialOverride = mat });
@@ -219,23 +218,23 @@ public partial class Main
     void BuildDivider(Node3D holder, RoadData road, List<Vector3> pts)
     {
         if (road.DividerType == "None" || road.Width < 10f) return;
-        var concrete = NoiseMat(new Color(0.6f, 0.6f, 0.62f), new Color(0.72f, 0.72f, 0.74f), 0.6f, 0.3f, 0.9f);
+        var concrete = ConcreteMat(new Color(1.08f,1.08f,1.08f));
         bool lamps = road.DividerType.Contains("Lamps");
         bool blinders = road.DividerType.Contains("Blinders");
         if (road.DividerType == "Grass")
         {
-            var grass = NoiseMat(new Color(0.25f, 0.48f, 0.2f), new Color(0.36f, 0.58f, 0.26f), 0.4f, 0.5f, 1f);
-            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, -1.1f, 1.1f, 0.14f, 0.14f), MaterialOverride = grass });
-            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, -1.1f, -1.1f, 0.02f, 0.14f), MaterialOverride = concrete });
-            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, 1.1f, 1.1f, 0.02f, 0.14f), MaterialOverride = concrete });
+            var grass = TerrainMat("Grass", "");
+            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, -1.1f, 1.1f, 0.14f, 0.14f, road), MaterialOverride = grass });
+            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, -1.1f, -1.1f, 0.02f, 0.14f, road), MaterialOverride = concrete });
+            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, 1.1f, 1.1f, 0.02f, 0.14f, road), MaterialOverride = concrete });
         }
         else
         {
             float w = road.DividerType == "Concrete" ? 0.22f : 0.32f;
             float top = road.DividerType == "Concrete" ? 0.95f : 0.82f;
-            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, -w, w, top, top), MaterialOverride = concrete });
-            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, -w, -w, 0.02f, top), MaterialOverride = concrete });
-            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, w, w, 0.02f, top), MaterialOverride = concrete });
+            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, -w, w, top, top, road), MaterialOverride = concrete });
+            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, -w, -w, 0.02f, top, road), MaterialOverride = concrete });
+            holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, w, w, 0.02f, top, road), MaterialOverride = concrete });
         }
         if (lamps || blinders)
         {
@@ -245,7 +244,7 @@ public partial class Main
             for (int i = 0; i < count; i++)
             {
                 int idx = (int)((i + 0.5f) / Math.Max(count, 1) * (pts.Count - 1));
-                var p = SideAt(pts, idx, 0, 0);
+                var p = SideAt(pts, idx, 0, 0, road);
                 if (lamps)
                 {
                     holder.AddChild(TubeBetween(p + Vector3.Up * 0.8f, p + Vector3.Up * 7f, 0.09f, steel));
@@ -279,6 +278,122 @@ public partial class Main
                 }
             }
         }
+    }
+
+    // Structural detail under every bridge type: longitudinal
+    // I-beams (web + bottom flange), X cross-bracing between the
+    // outer beams, bearing blocks on pillar tops, dark expansion
+    // joints across the deck (ends + every ~32m).
+    void BuildBridgeStructuralDetail(Node3D holder, RoadData road,
+        List<Vector3> pts)
+    {
+        float half = road.Width / 2f;
+        var steel = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.3f, 0.34f, 0.38f),
+            Metallic = 0.6f, Roughness = 0.5f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        };
+        var dark = new StandardMaterial3D
+            { AlbedoColor = new Color(0.07f, 0.07f, 0.08f), Roughness = 0.9f };
+        var concrete = ConcreteMat(Colors.White);
+
+        // Longitudinal beams: 4 lines under the deck.
+        foreach (float off in new[]
+                 { -(half - 0.9f), -half * 0.35f, half * 0.35f, half - 0.9f })
+        {
+            holder.AddChild(new MeshInstance3D
+            {
+                Name = "BridgeBeam",
+                Mesh = SideRibbon(pts, off, off, -1.35f, -0.25f, road),
+                MaterialOverride = steel,
+            });
+            holder.AddChild(new MeshInstance3D
+            {
+                Name = "BridgeBeam",
+                Mesh = SideRibbon(pts, off - 0.28f, off + 0.28f,
+                    -1.38f, -1.38f, road),
+                MaterialOverride = steel,
+            });
+        }
+
+        float beamOff = half - 0.9f;
+        float acc = 0f, accJoint = 0f;
+        for (int i = 1; i < pts.Count; i++)
+        {
+            float step = pts[i].DistanceTo(pts[i - 1]);
+            acc += step; accJoint += step;
+            // X cross-bracing + cross beam every ~8m.
+            if (acc >= 8f && pts[i].Y > 0.8f)
+            {
+                acc = 0f;
+                var ll = SideAt(pts, i, -beamOff, -1.3f, road);
+                var lr = SideAt(pts, i, beamOff, -1.3f, road);
+                var ul = SideAt(pts, i, -beamOff, -0.35f, road);
+                var ur = SideAt(pts, i, beamOff, -0.35f, road);
+                var brace1 = TubeBetween(ll, ur, 0.07f, steel);
+                brace1.Name = "BridgeBracing";
+                holder.AddChild(brace1);
+                var brace2 = TubeBetween(lr, ul, 0.07f, steel);
+                brace2.Name = "BridgeBracing";
+                holder.AddChild(brace2);
+                var cross = TubeBetween(ll, lr, 0.11f, steel);
+                cross.Name = "BridgeBracing";
+                holder.AddChild(cross);
+            }
+            // Expansion joints across the deck every ~32m.
+            if (accJoint >= 32f && i < pts.Count - 2)
+            {
+                accJoint = 0f;
+                AddExpansionJoint(holder, road, pts, i, dark);
+            }
+        }
+        // Joints at both deck ends (where bridge meets road).
+        if (pts.Count > 4)
+        {
+            AddExpansionJoint(holder, road, pts, 2, dark);
+            AddExpansionJoint(holder, road, pts, pts.Count - 3, dark);
+        }
+
+        // Bearing blocks on pillar tops (same ~16m rhythm as pillars).
+        float accP = 0f;
+        for (int i = 1; i < pts.Count; i++)
+        {
+            accP += pts[i].DistanceTo(pts[i - 1]);
+            if (accP < 16f || pts[i].Y <= 1.2f) continue;
+            accP = 0f;
+            foreach (int sign in new[] { -1, 1 })
+            {
+                var p = SideAt(pts, i, sign * (half - 1.2f), 0f, road);
+                holder.AddChild(new MeshInstance3D
+                {
+                    Name = "BearingBlock",
+                    Mesh = new BoxMesh
+                        { Size = new Vector3(1.15f, 0.55f, 1.15f) },
+                    Position = new Vector3(p.X, pts[i].Y - 1.05f, p.Z),
+                    MaterialOverride = concrete,
+                });
+            }
+        }
+    }
+
+    void AddExpansionJoint(Node3D holder, RoadData road,
+        List<Vector3> pts, int i, Material dark)
+    {
+        var dir = pts[Math.Min(i + 1, pts.Count - 1)]
+                  - pts[Math.Max(i - 1, 0)];
+        dir.Y = 0;
+        float yaw = dir.Length() > 0.001f
+            ? Mathf.Atan2(dir.X, dir.Z) : 0f;
+        holder.AddChild(new MeshInstance3D
+        {
+            Name = "ExpansionJoint",
+            Mesh = new BoxMesh
+                { Size = new Vector3(road.Width, 0.05f, 0.3f) },
+            Position = SideAt(pts, i, 0f, 0.09f, road),
+            RotationDegrees = new Vector3(0, Mathf.RadToDeg(yaw), 0),
+            MaterialOverride = dark,
+        });
     }
 
     void BuildBridgeWizard(Control root)

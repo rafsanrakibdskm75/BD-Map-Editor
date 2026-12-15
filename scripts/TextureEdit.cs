@@ -149,20 +149,15 @@ public partial class Main
     {
         var def = _assetDefs.FirstOrDefault(d => d.Name == placed.DefName);
         if (def == null) return;
-        var node = LoadAssetNode(def);
-        if (node == null) return;
+        // Phase 4: placeholder for missing, LOD holders, pivot, slots.
+        var node = BuildPlacedNode(def, placed);
         node.Position = placed.Pos;
         node.RotationDegrees = new Vector3(0, placed.RotY, 0);
         node.Scale = Vector3.One * placed.Scale;
-        AddConnectionMarkers(node, def);
         _assetsRoot.AddChild(node);
         placed.Node?.Free();
         placed.Node = node;
-        if (PlacedHasOwnTex(placed))
-        {
-            var eff = EffectivePlacedTex(placed);
-            ApplyModelTexture(node, eff.Path, eff.Tint, eff.Scale);
-        }
+        FinishPlacedNode(placed);
     }
 
     void ApplyDefTexture(AssetDef def)
@@ -295,7 +290,6 @@ public partial class Main
         switch (_itemType)
         {
             case "Road":
-            case "Terrain":
                 if (_currentRoad != null)
                 {
                     list.Add(new TexTarget { Kind = TexKind.Road, Ref = _currentRoad, Label = $"Road surface: {_currentRoad.Name}" });

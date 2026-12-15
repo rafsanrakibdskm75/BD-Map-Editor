@@ -67,6 +67,22 @@ Rotation degree-te.
 | `Flags` | string | Comma list: NoCollision,NoAI,Secret,LeftHand,ShowOnMap,Tunnel |
 | `ViewDistance` | float | Dekha jawar distance (m) |
 | `Bridge` / `BridgeHeight` | bool / float | Bridge mode + height |
+| `Markings` | MarkingDto[] / null | Pro marking layer (null = legacy Mark* fields). Entry: Id, Type (25 type), Color, Side, Width, DashOn/DashOff, Offset, StartDist/EndDist (0=end), Interval, Scale, Opacity, Worn, Reflective, Reverse |
+| `Roadside` | RoadsideDto[] / null | Procedural roadside layer. Entry: Id, Type (20 type, Transformer/ServiceDropCable shoho), Side, Offset (edge theke), Spacing, StartDist/EndDist, Density, Jitter, RandomScale/RandomRotation, HeightOffset, Scale |
+| `RoadClass` / `LaneConfig` | string | Classification (14 class) + lane config (Single..6+6/Custom); empty in old maps = derived |
+| `Divided` / `MedianWidth` / `MedianBarrier` | bool/float/bool | Divided carriageway + median geometry |
+| `Lanes` | LaneDto[] / null | Per-lane list (null = legacy). Entry: Type (18 special type), Width, Direction (Forward/Backward/Both), SpeedLimit, Enabled, Color |
+| `ShoulderLeft/Right` | float | -1 = ShoulderWidth; `CurbWidth`/`DrainageWidth`/`CyclePathWidth`/`BusBayWidth` cross-section side elements; `NodeWidthScales` variable width per node |
+
+### Connections[] (Road Connection & Interchange, Unreleased)
+Entry: `Id, Type` (Merge/Diverge/Acceleration/Deceleration/
+EntryRamp/ExitRamp/LaneAdd/LaneDrop/SlipRoad/CollectorDistributor/
+Flyover/Underpass/TJunction/YJunction/Cross), `MainRoad`,
+`ConnectingRoad` (road name reference), `Side` (Left/Right),
+`StartDistance, LaneLength, TaperLength, MergeAngle, LateralOffset,
+LaneWidth` (metre/degree). Geometry editor-e spline theke abar
+generate hoy; export-e `ConnectionLane_*`/`ConnectionGore_*` mesh.
+Old maps without `Connections[]` load with zero connections (safe).
 
 ### Patches[] (Bezier Patch)
 `Name, Center[3], SizeX, SizeZ, RotationY, Heights[9] (3x3 control point),
@@ -74,18 +90,43 @@ MaterialName, Tessellation, NoisePower, VegetationDensity`
 
 ### Prefabs[] (Junction)
 `Name, Type (Cross/T/Y/Roundabout), Center[3], RotationY, ArmLength,
-RoadWidth, Semaphores (bool), NodeTerrainSize[4] (proti arm-er terrain)`
+RoadWidth, Semaphores (bool), NodeTerrainSize[4] (proti arm-er terrain),
+IntersectionMarkings (bool, default true - auto zebra/stop/arrow)`
+
+### Terrains[] (Heightfield terrain, Phase 4)
+`Name, Center[3], SizeX, SizeZ, ResX, ResZ, RotationY, Hidden,
+Locked, Layer, GroupId, HeightsB64, PaintB64, HolesB64`
+- `HeightsB64`: float32 little-endian heights (ResX*ResZ, row-major),
+  gzip + base64. `PaintB64`: 5 paint weights/vertex (grass/soil/mud/
+  sand/dirt, layer-major bytes), gzip + base64. `HolesB64`: hole
+  cells bitset ((ResX-1)*(ResZ-1) bits), gzip + base64.
+- Old maps without `Terrains[]` load with zero terrains (safe).
 
 ### AssetDefs[] (Model definition)
 `Name, Category, RelPath (assets/ folder-er file naam), Format, Scale,
 Entry[3], Exit[3], Points[]`
 - `Points[]`: `Name, Kind ("entry"=green / "exit"=red), Pos[3]` — connection point
+- Phase 4 additions (old maps get defaults): `Lod1Name, Lod2Name,
+  Lod1Dist (120), Lod2Dist (300), PivotOffset[3], MaterialSlots[]
+  {SurfaceIndex, TexturePath, TintHex}, FileHash (SHA256),
+  FileModifiedUtc, FileSize` — version tracking + LOD/pivot/slots.
 
 ### PlacedAssets[]
 `DefName (kon model), Pos[3], RotY, Scale`
 
 ### Signs[]
-`Pos[3], RotY, Text`
+`Pos[3], RotY, Text` + template fields (old map-e default):
+`Template` ("" = plain board, ba DirectionBoard/WarningBend/
+WarningSchool/WarningCrossing/SpeedLimit/NoEntry/NoOvertaking/
+InfoBusStop/InfoHospital/InfoParking), `Text2`, `Size`,
+`PoleHeight`. Board geometry export hoy; text DTO-te thake
+(GLB/OBJ-te bake hoy na).
+
+### VegAreas[]
+Painted vegetation area: `Id, Kind (Tree/Bush/Grass),
+Center[3], Radius, Density, Species (Mix/ba species naam),
+Seed`. Load-e seed diye deterministic MultiMesh regen hoy;
+sector streaming shudhu holder hide kore, data muche na.
 
 ### Triggers[]
 `Name, Type (Area/City/Checkpoint/Garage/FuelStation), Pos[3], Size[3], RotY`

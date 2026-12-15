@@ -10,9 +10,15 @@ public partial class Main
         public Vector3 Pos;
         public float RotY;
         public string Text = "Dhaka 10 km";
+        // Roadside Pro sign templates (empty = legacy plain board)
+        public string Template = "", Text2 = "";
+        public float Size = 1f, PoleHeight = 3f;
         public Node3D Node;
         public string TexturePath = "", TintHex = "";
         public float TexScale = 1f;
+        // v2.17.0 pro: hierarchy flags (persisted in DTO)
+        public bool Hidden, Locked;
+        public string Layer = "Default", GroupId = "";
     }
 
     readonly List<SignData> _signs = new();
@@ -50,6 +56,11 @@ public partial class Main
 
     void RebuildSign(SignData sign)
     {
+        if (!string.IsNullOrEmpty(sign.Template))
+        {
+            RebuildSignTemplate(sign);
+            return;
+        }
         sign.Node?.Free();
         var node = new Node3D { Name = "Sign", Position = sign.Pos, RotationDegrees = new Vector3(0, sign.RotY, 0) };
         var steel = new StandardMaterial3D { AlbedoColor = new Color(0.6f, 0.62f, 0.65f), Metallic = 0.7f, Roughness = 0.4f };
@@ -71,6 +82,7 @@ public partial class Main
             FontSize = 96, PixelSize = 0.006f, Modulate = Colors.White, OutlineSize = 8
         });
         sign.Node = node;
+        node.Visible = ItemEditorVisible(SelSign(sign));
         _signsRoot.AddChild(node);
     }
 

@@ -13,6 +13,9 @@ public partial class Main
         public Vector3 Size = new(20, 6, 20);
         public float RotY;
         public Node3D Node;
+        // v2.17.0 pro: hierarchy flags (persisted in DTO)
+        public bool Hidden, Locked;
+        public string Layer = "Default", GroupId = "";
     }
 
     readonly List<TriggerData> _triggers = new();
@@ -76,17 +79,22 @@ public partial class Main
         };
         node.AddChild(new MeshInstance3D
         {
+            Name = "EditorMarker",
+            Visible = _viewMode != "Realistic",
             Mesh = new BoxMesh { Size = trigger.Size },
             Position = Vector3.Up * trigger.Size.Y / 2f, MaterialOverride = mat
         });
         node.AddChild(new Label3D
         {
+            Name = "EditorMarker",
+            Visible = _viewMode != "Realistic",
             Text = $"{trigger.Name}\n[{trigger.Type}]",
             Position = Vector3.Up * (trigger.Size.Y + 1.5f),
             FontSize = 96, PixelSize = 0.01f, Modulate = new Color(1, 0.7f, 0.2f),
             OutlineSize = 10, Billboard = BaseMaterial3D.BillboardModeEnum.Enabled
         });
         trigger.Node = node;
+        node.Visible = ItemEditorVisible(SelTrigger(trigger));
         _triggersRoot.AddChild(node);
     }
 

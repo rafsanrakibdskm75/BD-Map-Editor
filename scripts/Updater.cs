@@ -18,14 +18,14 @@ public partial class Main
     const string UpdateRepo = "rafsanrakibdskm75/BD-Map-Editor";
     Panel _updatePanel;
     Label _updateTitle, _updateNotes, _updateProgress;
-    Button _updateDownloadBtn, _updateCloseBtn;
+    Button _updateDownloadBtn, _updateCloseBtn, _rollbackBtn;
     HttpRequest _updateCheckReq, _updateDownloadReq;
     string _latestVersion = "", _latestZipUrl = "", _latestNotes = "";
     bool _updateDownloading, _updateManual, _updateChecking;
 
     void BuildUpdater(Control root)
     {
-        _updatePanel = MakePanel(new Rect2(450, 220, 700, 420));
+        _updatePanel = MakePanel(new Rect2(450, 200, 700, 470));
         _updatePanel.Visible = false;
         root.AddChild(_updatePanel);
         _updateTitle = MakeLabel("Update", new Vector2(20, 16), _updatePanel, 19);
@@ -38,6 +38,12 @@ public partial class Main
             () => _updatePanel.Visible = false);
         MakeButton("Open GitHub Releases", new Vector2(330, 356), _updatePanel,
             () => OS.ShellOpen($"https://github.com/{UpdateRepo}/releases"));
+        _rollbackBtn = MakeButton("Rollback to Previous Version",
+            new Vector2(20, 400), _updatePanel, StartRollback,
+            "Update-er age backup rakha ager version-e ferot jao");
+        MakeLabel("Update install-er age current version backup hobe " +
+                  "(bdmap-backup folder) - problem hole Rollback.",
+            new Vector2(280, 404), _updatePanel, 11);
 
         _updateCheckReq = new HttpRequest();
         AddChild(_updateCheckReq);
@@ -53,6 +59,7 @@ public partial class Main
         _updateNotes.Text = notes.Length > 1100 ? notes[..1100] + "..." : notes;
         _updateProgress.Text = progress;
         _updateDownloadBtn.Disabled = !canDownload;
+        if (_rollbackBtn != null) _rollbackBtn.Disabled = !UpdateBackupExists();
         _updatePanel.Visible = true;
     }
 
@@ -205,6 +212,69 @@ public partial class Main
             _latestZipUrl != "");
     }
 
+    // ---- rollback: previous version backup ----
+    string UpdateBackupDir =>
+        Path.Combine(Path.GetDirectoryName(OS.GetExecutablePath()) ?? ".",
+                     "bdmap-backup-previous");
+
+    bool UpdateBackupExists() =>
+        Directory.Exists(UpdateBackupDir) &&
+        File.Exists(Path.Combine(UpdateBackupDir, "ROLLBACK.txt"));
+
+    // Bat fragment run by the updater BEFORE extracting the new version:
+    // copy the current install to bdmap-backup-previous (excluding the
+    // backup itself and update temp), write ROLLBACK.txt + rollback bat.
+    string BackupBatLines(string exeDir, string exePath)
+    {
+        string backup = Path.Combine(exeDir, "bdmap-backup-previous");
+        return
+            $"if exist \"{backup}\" rmdir /S /Q \"{backup}\"\r\n" +
+            $"mkdir \"{backup}\"\r\n" +
+            $"xcopy /E /Y /I /EXCLUDE:{exeDir}\\bdmap-backup-exclude.txt " +
+            $"\"{exeDir}\\*\" \"{backup}\\\" >nul\r\n" +
+            $"echo BD Map Editor previous version backup (before update from v{AppVersion}). " +
+            $"Rollback: editor About/Update dialog theke Rollback button, ba " +
+            $"bdmap-rollback.bat chalao. > \"{backup}\\ROLLBACK.txt\"\r\n";
+    }
+
+    void StartRollback()
+    {
+        if (!UpdateBackupExists())
+        {
+            SetStatus("Rollback: kono previous-version backup nai ekhono.");
+            return;
+        }
+        string exePath = OS.GetExecutablePath();
+        string exeDir = Path.GetDirectoryName(exePath) ?? ".";
+        string batPath = Path.Combine(exeDir, "bdmap-rollback.bat");
+        try
+        {
+            File.WriteAllText(Path.Combine(exeDir, "bdmap-backup-exclude.txt"),
+                "bdmap-backup-previous\r\nbdmap-update-tmp\r\nbdmap-updater.bat\r\n");
+        }
+        catch { }
+        string bat = "@echo off\r\n" +
+            "timeout /t 2 /nobreak >nul\r\n" +
+            BackupBatLines(exeDir, exePath) +
+            $"xcopy /E /Y /I \"{UpdateBackupDir}\\*\" \"{exeDir}\\\" >nul\r\n" +
+            $"start \"\" \"{exePath}\"\r\n" +
+            "del \"%~f0\"\r\n";
+        try
+        {
+            File.WriteAllText(batPath, bat);
+            Log("Rollback started from " + UpdateBackupDir);
+            SetStatus("Rollback hocche - editor restart hoye ager version asbe...");
+            MarkSessionClean();
+            OS.CreateProcess("cmd.exe", new[] { "/c", batPath });
+            GetTree().Quit();
+        }
+        catch (Exception e)
+        {
+            SetStatus("Rollback start failed: " + e.Message +
+                      " Manual: " + UpdateBackupDir + " theke copy koro.");
+        }
+    }
+
     void StartUpdateDownload()
     {
         if (_latestZipUrl == "" || _updateDownloading) return;
@@ -247,8 +317,15 @@ public partial class Main
         string exePath = OS.GetExecutablePath();
         string exeDir = Path.GetDirectoryName(exePath) ?? ".";
         string batPath = Path.Combine(exeDir, "bdmap-updater.bat");
+        try
+        {
+            File.WriteAllText(Path.Combine(exeDir, "bdmap-backup-exclude.txt"),
+                "bdmap-backup-previous\r\nbdmap-update-tmp\r\nbdmap-updater.bat\r\n");
+        }
+        catch { }
         string bat = "@echo off\r\n" +
             "timeout /t 2 /nobreak >nul\r\n" +
+            BackupBatLines(exeDir, exePath) +
             $"powershell -NoProfile -Command \"Expand-Archive -Force '{zipPath}' '{exeDir}\\bdmap-update-tmp'\"\r\n" +
             $"if exist \"{exeDir}\\bdmap-update-tmp\\BDMapEditor-Windows\" xcopy /E /Y /I \"{exeDir}\\bdmap-update-tmp\\BDMapEditor-Windows\\*\" \"{exeDir}\\\" >nul\r\n" +
             $"if not exist \"{exeDir}\\bdmap-update-tmp\\BDMapEditor-Windows\" xcopy /E /Y /I \"{exeDir}\\bdmap-update-tmp\\*\" \"{exeDir}\\\" >nul\r\n" +

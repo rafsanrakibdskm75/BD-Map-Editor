@@ -47,9 +47,16 @@ public partial class Main
         SetGroupVisible(_transformControls, boxSelected);
         SetGroupVisible(_patchControls, _itemType == "Bezier Patch");
         SetGroupVisible(_bridgeControls, _itemType == "Road");
-        SetGroupVisible(_roadSideControls, _itemType is "Road" or "Terrain");
+        SetGroupVisible(_roadSideControls, _itemType == "Road");
         SetGroupVisible(_prefabControls, _itemType == "Prefab");
 
+        if (_multiSel.Count > 1)
+        {
+            // Multi-object properties overlay panel shows the actions.
+            _propsName.Text = $"{_multiSel.Count} items selected";
+            _propsHint.Visible = false;
+            return;
+        }
         if (boxSelected)
         {
             _propsHint.Visible = false;
@@ -78,6 +85,7 @@ public partial class Main
                 "Sign" => "Click ground = place sign",
                 "Trigger" => "Click ground = place trigger",
                 "Water" => "Click ground = place water",
+                "Terrain" => "Click ground = place terrain\nBrush drag = sculpt / paint\nMove brush = select + drag",
                 "Model" => "Assets theke model place koro\nPlaced model click = move",
                 _ => "Point/object click korle\nselect + RGB arrow asbe,\ndrag kore move koro"
             };

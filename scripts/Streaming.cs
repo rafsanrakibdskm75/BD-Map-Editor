@@ -45,33 +45,9 @@ public partial class Main
     {
         _quality = quality is "Low" or "High" ? quality : "Medium";
         var vp = GetViewport();
-        if (vp != null)
-        {
-            vp.Msaa3D = _quality switch
-            {
-                "Low" => Viewport.Msaa.Disabled,
-                "High" => Viewport.Msaa.Msaa4X,
-                _ => Viewport.Msaa.Msaa2X,
-            };
-            vp.ScreenSpaceAA = _quality == "Low"
-                ? Viewport.ScreenSpaceAAEnum.Disabled
-                : Viewport.ScreenSpaceAAEnum.Fxaa;
-        }
-        if (_env != null)
-        {
-            _env.SsaoEnabled = _quality == "High";
-            _env.GlowEnabled = _quality != "Low";
-            _env.FogEnabled = _quality != "Low";
-            _env.FogDensity = _quality == "High" ? 0.0005f : 0.00035f;
-            _env.AdjustmentEnabled = _quality != "Low";
-        }
-        if (_sun != null)
-        {
-            _sun.ShadowEnabled = _quality != "Low";
-            _sun.DirectionalShadowMaxDistance = _quality switch
-            { "Low" => 150f, "High" => 400f, _ => 250f };
-            _sun.ShadowBlur = _quality == "High" ? 1.4f : 1.0f;
-        }
+        // Realistic presets (env/sun/MSAA/SSAO/SSIL/volumetric/wind/LOD):
+        // Low = low-end safe, Medium = SSAO+MSAA2, High = SSIL+volumetric.
+        ApplyQualityGraphics();
         RenderingServer.DirectionalSoftShadowFilterSetQuality(_quality switch
         {
             "Low" => RenderingServer.ShadowQuality.Hard,
@@ -142,11 +118,14 @@ public partial class Main
         var total = new HashSet<(int, int)>();
         int visible = 0, holders = 0;
 
-        void Apply(Node3D node, bool near, IEnumerable<Vector3> sectorPoints, bool keep)
+        void Apply(Node3D node, bool near, IEnumerable<Vector3> sectorPoints, bool keep,
+            bool editorVisible = true)
         {
             if (node == null || !IsInstanceValid(node)) return;
             holders++;
-            bool show = radius <= 0f || near || keep;
+            // Hierarchy hidden / layer-hidden always wins over streaming
+            // (even for the selected item).
+            bool show = editorVisible && (radius <= 0f || near || keep);
             if (node.Visible != show) node.Visible = show;
             node.SetProcess(show);
             foreach (var p in sectorPoints)
@@ -168,39 +147,82 @@ public partial class Main
                     .Any(s => DistToSegmentXZ(cam, road.Nodes[s], road.Nodes[s + 1])
                               <= radius + road.Width + road.TerrainSize);
             bool keep = AnyDragActive && road == _currentRoad;
-            Apply(_roadsRoot.GetChild(i) as Node3D, near, road.Nodes, keep);
+            Apply(_roadsRoot.GetChild(i) as Node3D, near, road.Nodes, keep,
+                ItemEditorVisible(SelRoad(road)));
         }
         for (int i = 0; i < _patches.Count && _patchesRoot != null && i < _patchesRoot.GetChildCount(); i++)
         {
             var pa = _patches[i];
             float pad = Mathf.Sqrt(pa.SizeX * pa.SizeX + pa.SizeZ * pa.SizeZ) / 2f;
             Apply(_patchesRoot.GetChild(i) as Node3D, Near(pa.Center, pad),
-                new[] { pa.Center }, AnyDragActive && pa == _currentPatch);
+                new[] { pa.Center }, AnyDragActive && pa == _currentPatch,
+                ItemEditorVisible(SelPatch(pa)));
         }
         for (int i = 0; i < _prefabs.Count && _prefabsRoot != null && i < _prefabsRoot.GetChildCount(); i++)
         {
             var pf = _prefabs[i];
             Apply(_prefabsRoot.GetChild(i) as Node3D, Near(pf.Center, pf.ArmLength),
-                new[] { pf.Center }, AnyDragActive && pf == _currentPrefab);
+                new[] { pf.Center }, AnyDragActive && pf == _currentPrefab,
+                ItemEditorVisible(SelPrefab(pf)));
         }
         foreach (var a in _placedAssets)
-            Apply(a.Node, Near(a.Pos, 20f), new[] { a.Pos }, a == _selectedAsset);
+            Apply(a.Node, Near(a.Pos, 20f), new[] { a.Pos }, a == _selectedAsset,
+                ItemEditorVisible(SelModel(a)));
         foreach (var s in _signs)
-            Apply(s.Node, Near(s.Pos, 10f), new[] { s.Pos }, s == _selectedSign);
+            Apply(s.Node, Near(s.Pos, 10f), new[] { s.Pos }, s == _selectedSign,
+                ItemEditorVisible(SelSign(s)));
         foreach (var t in _triggers)
             Apply(t.Node, Near(t.Pos, Math.Max(t.Size.X, t.Size.Z) / 2f),
-                new[] { t.Pos }, t == _selectedTrigger);
+                new[] { t.Pos }, t == _selectedTrigger,
+                ItemEditorVisible(SelTrigger(t)));
         foreach (var w in _waters)
             Apply(w.Node, Near(w.Pos, Math.Max(w.SizeX, w.SizeZ) / 2f),
-                new[] { w.Pos }, w == _selectedWater);
+                new[] { w.Pos }, w == _selectedWater,
+                ItemEditorVisible(SelWater(w)));
         foreach (var c in _crossings)
             Apply(c.Node, Near(c.Pos, c.Width), new[] { c.Pos },
-                c == _selectedCrossing);
+                c == _selectedCrossing, ItemEditorVisible(SelCrossing(c)));
+        // Vegetation paint areas: holder per area streams by centre
+        // distance; area data always stays (render-only streaming).
+        if (_vegAreasRoot != null)
+            for (int i = 0; i < _vegAreas.Count
+                 && i < _vegAreasRoot.GetChildCount(); i++)
+                Apply(_vegAreasRoot.GetChild(i) as Node3D,
+                    Near(_vegAreas[i].Center, _vegAreas[i].Radius),
+                    new[] { _vegAreas[i].Center }, false);
+        // Phase 4 terrain: holder follows editor visibility; each of the
+        // 4x4 chunks streams by its own center distance (plus the
+        // VisibilityRangeEnd renderer cull set at rebuild). Honest LOD:
+        // chunks are the streaming unit, no decimated geometry.
+        foreach (var t in _terrains)
+        {
+            if (t.Node == null || !IsInstanceValid(t.Node)) continue;
+            bool editorVisible = ItemEditorVisible(SelTerrain(t));
+            t.Node.Visible = editorVisible;
+            float chunkPad = Mathf.Sqrt(t.SizeX * t.SizeX + t.SizeZ * t.SizeZ) / 8f;
+            for (int i = 0; i < t.ChunkNodes.Count; i++)
+            {
+                var chunk = t.ChunkNodes[i];
+                if (!IsInstanceValid(chunk)) continue;
+                var center = i < t.ChunkCenters.Count
+                    ? t.ChunkCenters[i] : t.Center;
+                bool show = editorVisible && (radius <= 0f
+                    || Near(center, chunkPad)
+                    || t == _selectedTerrain || _brushDragging && t == _currentTerrain);
+                if (chunk.Visible != show) chunk.Visible = show;
+                chunk.VisibilityRangeEnd = radius > 0
+                    ? radius + chunkPad * 2f + 50f : 0f;
+                holders++;
+                total.Add(SectorOf(center));
+                if (show) { loaded.Add(SectorOf(center)); visible++; }
+            }
+        }
         if (_objectsRoot != null)
             foreach (var c in _objectsRoot.GetChildren())
                 if (c is StaticBody3D o)
                     Apply(o, Near(o.GlobalPosition, 15f),
-                        new[] { o.GlobalPosition }, o == _selected);
+                        new[] { o.GlobalPosition }, o == _selected,
+                        ItemEditorVisible(SelBox(o)));
 
         _sectorsLoaded = loaded.Count;
         _sectorsTotal = total.Count;
@@ -228,8 +250,23 @@ public partial class Main
         Collect(_roadsRoot); Collect(_patchesRoot); Collect(_prefabsRoot);
         Collect(_assetsRoot); Collect(_signsRoot); Collect(_watersRoot);
         Collect(_triggersRoot); Collect(_objectsRoot); Collect(_crossingsRoot);
+        Collect(_terrainsRoot);
+        // Terrain chunks stream individually: unhide them too.
+        var hiddenChunks = new List<MeshInstance3D>();
+        foreach (var t in _terrains)
+            foreach (var chunk in t.ChunkNodes)
+                if (IsInstanceValid(chunk) && !chunk.Visible)
+                {
+                    hiddenChunks.Add(chunk);
+                    chunk.Visible = true;
+                }
         try { act(); }
-        finally { foreach (var n in hidden) if (IsInstanceValid(n)) n.Visible = false; }
+        finally
+        {
+            foreach (var n in hidden) if (IsInstanceValid(n)) n.Visible = false;
+            foreach (var chunk in hiddenChunks)
+                if (IsInstanceValid(chunk)) chunk.Visible = false;
+        }
     }
 
     void TickStreamingAndPerf(double delta)
@@ -267,8 +304,8 @@ public partial class Main
             Performance.Monitor.RenderTotalDrawCallsInFrame);
         string mcp = _mcpListening ? "MCP ● 28765" : "MCP ○ off";
         _perfLabel.Text =
-            $"FPS {fps:0} | Draw {draws:0} | Sec {_sectorsLoaded}/{_sectorsTotal} " +
-            $"({_holdersVisible}/{_holdersTotal}) | {mcp} | Q:{_quality}";
+            $"FPS {fps:0} ({(fps > 0 ? 1000.0 / fps : 0):0}ms) Draw {draws:0} " +
+            $"Sec {_sectorsLoaded}/{_sectorsTotal} {mcp} Q:{_quality}";
     }
 
     // ------------------------------------------------------------ test highway
@@ -333,7 +370,7 @@ public partial class Main
         if (old != null) { _roadsRoot.RemoveChild(old); old.Free(); }
         // Build via the same code path as RebuildRoads for one road:
         var holder = BuildRoadHolder(road);
-        holder.Visible = wasVisible;
+        holder.Visible = wasVisible && ItemEditorVisible(SelRoad(road));
         _roadsRoot.AddChild(holder);
         _roadsRoot.MoveChild(holder, idx);
         UpdateRoadInfo();

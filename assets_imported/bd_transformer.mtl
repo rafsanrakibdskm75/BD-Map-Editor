@@ -1,0 +1,14 @@
+newmtl concrete
+Kd 0.62 0.62 0.60
+newmtl steel
+Kd 0.45 0.47 0.50
+newmtl tank
+Kd 0.36 0.42 0.40
+newmtl tankdark
+Kd 0.27 0.32 0.30
+newmtl porcelain
+Kd 0.55 0.38 0.30
+newmtl copper
+Kd 0.62 0.38 0.22
+newmtl boxgray
+Kd 0.50 0.52 0.54

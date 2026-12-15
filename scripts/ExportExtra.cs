@@ -11,7 +11,7 @@ using System.Text.Json;
 public partial class Main
 {
     Node3D[] ExportRoots() => new[]
-        { _objectsRoot, _roadsRoot, _patchesRoot, _prefabsRoot, _assetsRoot, _signsRoot, _watersRoot, _crossingsRoot };
+        { _objectsRoot, _roadsRoot, _patchesRoot, _prefabsRoot, _assetsRoot, _signsRoot, _watersRoot, _crossingsRoot, _terrainsRoot, _connectionsRoot };
 
     // ------------------------------------------------------------ OBJ
     void ExportObj(string path)

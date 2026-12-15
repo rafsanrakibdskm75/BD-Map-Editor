@@ -31,8 +31,8 @@ public partial class Main
                 ("Undo", Undo),
                 ("Redo", Redo),
                 ("Duplicate", DuplicateSelected),
-                ("Copy Model (Ctrl+C)", CopySelectedModel),
-                ("Paste Model (Ctrl+V)", () => PasteModel()),
+                ("Copy Selected (Ctrl+C)", CopySelectedModel),
+                ("Paste (Ctrl+V)", () => PasteModel()),
                 ("Snap Model to Ground", SnapSelectedToGround),
                 ("Snap to Ground On/Off", ToggleSnapToGround),
                 ("Delete", DeleteSelected),
@@ -42,11 +42,61 @@ public partial class Main
                 ("Select All Objects", SelectAllObjects),
                 ("Deselect", DeselectAll),
                 ("Delete Selected", DeleteSelected),
+                ("Duplicate Selected", DuplicateSelected),
+                ("Group (Ctrl+G)", GroupSelection),
+                ("Ungroup (Ctrl+Shift+G)", UngroupSelection),
+                ("Align Left", () => AlignSelection("left")),
+                ("Align Center X", () => AlignSelection("centerX")),
+                ("Align Right", () => AlignSelection("right")),
+                ("Align Top", () => AlignSelection("top")),
+                ("Align Center Z", () => AlignSelection("centerZ")),
+                ("Align Bottom", () => AlignSelection("bottom")),
+                ("Distribute Horizontal", () => DistributeSelection(true)),
+                ("Distribute Vertical", () => DistributeSelection(false)),
+                ("Hide Selected", () => SetSelectionHidden(true)),
+                ("Show Selected", () => SetSelectionHidden(false)),
+                ("Lock Selected", () => SetSelectionLocked(true)),
+                ("Unlock Selected", () => SetSelectionLocked(false)),
             }),
             ("View", new (string, Action)[]
             {
+                ("Realistic View (F5)", () => SetViewMode("Realistic")),
+                ("Editing View (F6)", () => SetViewMode("Editing")),
+                ("Debug View (F7)", () => SetViewMode("Debug")),
+                ("Debug Wireframe (F8)", () =>
+                {
+                    if (_viewMode != "Debug") SetViewMode("Debug");
+                    SetDebugWireframe(!_debugWireframe);
+                }),
+                ("Collision Preview", () => ToggleCollisionPreview()),
+                ("Volumetric Fog On/Off (heavy)", ToggleVolumetricFog),
+                ("Weather: Morning", () => ApplyWeatherPreset("Morning")),
+                ("Weather: Noon", () => ApplyWeatherPreset("Noon")),
+                ("Weather: Afternoon Golden", () => ApplyWeatherPreset("Afternoon Golden")),
+                ("Weather: Overcast", () => ApplyWeatherPreset("Overcast")),
+                ("Weather: Monsoon Rain", () => ApplyWeatherPreset("Monsoon Rain")),
+                ("Weather: Dusk", () => ApplyWeatherPreset("Dusk")),
+                ("Reflection Probe On/Off (High)", ToggleReflectionProbe),
+                ("Vegetation Density +", () => SetVegDensity(_vegDensityFactor + 0.25f)),
+                ("Vegetation Density -", () => SetVegDensity(_vegDensityFactor - 0.25f)),
+                ("Drainage Ditch On/Off", () =>
+                {
+                    _showDrainage = !_showDrainage; RebuildRoads(); SaveSettings();
+                    SetStatus("Drainage ditch: " + (_showDrainage ? "on" : "off"));
+                }),
+                ("Electric Poles + Wires On/Off", () =>
+                {
+                    _showElectricPoles = !_showElectricPoles; RebuildRoads(); SaveSettings();
+                    SetStatus("Electric poles: " + (_showElectricPoles ? "on" : "off"));
+                }),
                 ("Reset Camera", ResetCamera),
-                ("Top View", TopView),
+                ("Top View (Alt+1)", () => SetCameraView("Top")),
+                ("Front View (Alt+2)", () => SetCameraView("Front")),
+                ("Side View (Alt+3)", () => SetCameraView("Side")),
+                ("Bottom View (Alt+4)", () => SetCameraView("Bottom")),
+                ("Orthographic On/Off (O)", ToggleOrtho),
+                ("Focus Selected (F)", () => FocusSelected()),
+                ("Origin Axes On/Off", ToggleOriginAxes),
                 ("Toggle Grid", ToggleGrid),
                 ("Zoom In", () => { _camDist = Mathf.Clamp(_camDist * 0.7f, 4f, 800f); UpdateCamera(); }),
                 ("Zoom Out", () => { _camDist = Mathf.Clamp(_camDist * 1.4f, 4f, 800f); UpdateCamera(); }),
@@ -59,7 +109,7 @@ public partial class Main
             }),
             ("Map", new (string, Action)[]
             {
-                ("Check / Validate", ShowValidation),
+                ("Validate Map", ShowValidation),
                 ("Export...", () => _exportDialog.PopupCentered(new Vector2I(900, 560))),
                 ("Sector Info", ShowSectorInfo),
                 ("Generate Test Highway 5km", GenerateTestHighway5km),
@@ -75,20 +125,41 @@ public partial class Main
             }),
             ("Window", new (string, Action)[]
             {
+                ("Hierarchy", () => ToggleHierarchy()),
                 ("Assets / Content Browser", ToggleContentBrowser),
+                ("Asset Manager", () => ToggleAssetManager()),
+                ("Configure Pro (LOD/Pivot/Slots)", () => ToggleConfigurePro()),
+                ("Terrain Pro", () => SetItemType("Terrain")),
                 ("Restore Default Models", RestoreDefaultModels),
+                ("AI / MCP Console", () => ToggleMcpConsole()),
                 ("AI / MCP Bridge On/Off", ToggleMcpBridge),
                 ("Quality: Low (low-end PC)", () => { ApplyQuality("Low"); RebuildRoads(); RebuildPatches(); SaveSettings(); }),
                 ("Quality: Medium", () => { ApplyQuality("Medium"); RebuildRoads(); RebuildPatches(); SaveSettings(); }),
                 ("Quality: High", () => { ApplyQuality("High"); RebuildRoads(); RebuildPatches(); SaveSettings(); }),
                 ("Settings", ShowSettings),
                 ("Check for Updates", () => CheckForUpdates(true)),
+                ("Tutorial", ShowTutorial),
+                ("Licenses / Third-Party", ShowLicenses),
                 ("Help", ShowHelp),
                 ("About", ShowAbout),
             }),
         };
 
-        float x = 8;
+        // Official BD Map Editor logo (Md, 2026-12-14) left of the menus.
+        var logoTex = GD.Load<Texture2D>("res://icon.png");
+        if (logoTex != null)
+            top.AddChild(new TextureRect
+            {
+                Name = "TopBarLogo",
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                Texture = logoTex,
+                Position = new Vector2(6, 2),
+                Size = new Vector2(32, 32),
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+                TooltipText = "BD Map Editor"
+            });
+        float x = 44;
         foreach (var (name, items) in menus)
         {
             var mb = new MenuButton { Text = name, Position = new Vector2(x, 4) };
@@ -106,7 +177,7 @@ public partial class Main
             };
             top.AddChild(mb);
             _topMenus[name] = popup;
-            x += 82;
+            x += 80;
         }
     }
 
@@ -133,19 +204,20 @@ public partial class Main
 
     void SelectAllObjects()
     {
-        var first = _objectsRoot.GetChildren().OfType<StaticBody3D>().FirstOrDefault();
-        if (first != null) Select(first);
-        SetStatus($"Objects: {_objectsRoot.GetChildCount()} box, {_placedAssets.Count} model, " +
-                  $"{_roads.Count} road, {_prefabs.Count} prefab. Click kore select koro.");
+        var all = AllSelItems()
+            .Where(i => !ItemLocked(i) && ItemEditorVisible(i)).ToList();
+        SetMultiSelection(all);
     }
 
     void DeselectAll()
     {
+        ClearMultiSelection(silent: true);
         Select(null);
         _selectedAsset = null;
         _selectedSign = null;
         _selectedTrigger = null;
         _selectedWater = null;
+        _selectedTerrain = null;
         DetachGizmo();
         RefreshProps();
         SetStatus("Deselected.");
@@ -161,13 +233,7 @@ public partial class Main
         SetStatus("Camera reset.");
     }
 
-    void TopView()
-    {
-        _camPitch = -1.45f;
-        _camDist = Mathf.Max(_camDist, 120f);
-        UpdateCamera();
-        SetStatus("Top view (RMB drag = orbit back).");
-    }
+    void TopView() => SetCameraView("Top");
 
     void ToggleGrid()
     {

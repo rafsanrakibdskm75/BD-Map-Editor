@@ -1,0 +1,8 @@
+newmtl concrete
+Kd 0.55 0.54 0.5
+
+newmtl water
+Kd 0.16 0.26 0.22
+
+newmtl mud
+Kd 0.36 0.29 0.2

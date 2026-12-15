@@ -17,6 +17,8 @@ public partial class Main
         Directory.CreateDirectory(stage);
         ExportGlb(Path.Combine(stage, "map.glb"));
         ExportObj(Path.Combine(stage, "map.obj"));
+        ExportCollisionGlb(Path.Combine(stage, "map_collision.glb"));
+        ExportCollisionObj(Path.Combine(stage, "map_collision.obj"));
         ExportTopPng(Path.Combine(stage, "map_topdown.png"));
         File.WriteAllText(Path.Combine(stage, "map.json"), Snapshot());
         WriteBdmap(Path.Combine(stage, "map.bdmap"));

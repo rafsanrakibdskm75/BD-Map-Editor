@@ -15,7 +15,7 @@ using System.Text.Json;
 //  5. Snap-to-ground toggle for placed models
 //  6. Map statistics dialog (roads km, objects, sectors, bounds, file size)
 //  7. Export current sector only (JSON)
-// Align/distribute skipped: editor has single selection, no multi-select.
+// Align/distribute + multi-select: see ProFeatures.cs (Unreleased).
 public partial class Main
 {
     float _gridStep = 5f;
@@ -23,8 +23,6 @@ public partial class Main
     bool _measureMode;
     readonly List<Vector3> _measurePoints = new();
     Node3D _measureNode;
-    (string Def, float Rot, float Scale, string Tex, string Tint, float TexScale)?
-        _modelClipboard;
     int _pasteCount;
     readonly (Vector3 Target, float Yaw, float Pitch, float Dist)?[] _bookmarks =
         new (Vector3, float, float, float)?[3];
@@ -44,47 +42,12 @@ public partial class Main
     }
 
     // ------------------------------------------------ 1. copy/paste/duplicate
-    void CopySelectedModel()
-    {
-        if (_selectedAsset == null)
-        {
-            SetStatus("Copy: age ekta placed model select koro.");
-            return;
-        }
-        _modelClipboard = (_selectedAsset.DefName, _selectedAsset.RotY,
-            _selectedAsset.Scale, _selectedAsset.TexturePath,
-            _selectedAsset.TintHex, _selectedAsset.TexScale);
-        _pasteCount = 0;
-        SetStatus($"Copied {_selectedAsset.DefName} - Ctrl+V diye paste (camera-r kache bosbe).");
-    }
+    // Unreleased: clipboard is file-backed (user://clipboard.json) and
+    // holds every selected item kind, so paste works after loading
+    // another map or restarting. See ProFeatures.cs.
+    void CopySelectedModel() => CopySelectionToClipboard();
 
-    PlacedAsset PasteModel()
-    {
-        if (_modelClipboard == null)
-        {
-            SetStatus("Paste: clipboard faka - age model select kore Ctrl+C.");
-            return null;
-        }
-        var clip = _modelClipboard.Value;
-        var def = _assetDefs.FirstOrDefault(d => d.Name == clip.Def);
-        if (def == null) { SetStatus("Paste failed: asset nai " + clip.Def); return null; }
-        PushUndo();
-        _pasteCount++;
-        var pos = new Vector3(_camTarget.X + _pasteCount * 5f,
-            _snapToGround ? 0f : _camTarget.Y, _camTarget.Z + _pasteCount * 5f);
-        var placed = PlaceAsset(def, pos, clip.Rot, clip.Scale,
-            clip.Tex, clip.Tint, clip.TexScale);
-        if (placed != null)
-        {
-            _selectedAsset = placed;
-            AttachGizmo(() => placed.Pos,
-                p => { placed.Pos = p; placed.Node.Position = p; }, placed.DefName);
-            UpdateStreaming(true);
-            MarkDirty();
-            SetStatus($"Pasted {clip.Def} at ({pos.X:0}, {pos.Z:0}).");
-        }
-        return placed;
-    }
+    PlacedAsset PasteModel() => PasteClipboard();
 
     // Duplicate whatever is selected, offset by (5,0,5). Placed model,
     // sign, trigger, water, prefab, patch and box all supported.
@@ -151,6 +114,18 @@ public partial class Main
             _waters.Add(w); RebuildWater(w); _selectedWater = w;
             UpdateStreaming(true); MarkDirty();
             SetStatus("Duplicated water (+5m offset).");
+            return true;
+        }
+        if (_selectedTerrain != null)
+        {
+            PushUndo();
+            var copy = _selectedTerrain.CloneData(off);
+            _terrains.Add(copy);
+            RebuildTerrain(copy);
+            _selectedTerrain = copy;
+            _currentTerrain = copy;
+            UpdateStreaming(true); MarkDirty(); MarkHierarchyDirty();
+            SetStatus($"Duplicated {copy.Name} (+5m offset).");
             return true;
         }
         if (_currentPrefab != null && _itemType == "Prefab")

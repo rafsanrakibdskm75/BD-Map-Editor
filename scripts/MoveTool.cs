@@ -30,7 +30,7 @@ public partial class Main
     bool AnyDragActive =>
         _toolDragging || _dragging || _dragNodeIndex >= 0 || _dragPatchPoint >= 0 ||
         _dragPatchCenter || _dragPrefab || _dragAsset || _dragSign ||
-        _dragTrigger || _dragWater || _gizmoAxis >= 0;
+        _dragTrigger || _dragWater || _gizmoAxis >= 0 || _brushDragging;
 
     void BeginToolDrag(string label, Vector2 mouse,
         Action<Vector2> motion, Action restore)
@@ -67,6 +67,7 @@ public partial class Main
         _dragSign = false;
         _dragTrigger = false;
         _dragWater = false;
+        _brushDragging = false;
         _gizmoAxis = -1;
         if (was) RefreshProps();
     }
@@ -96,11 +97,13 @@ public partial class Main
 
     void ClearSelections()
     {
+        ClearMultiSelection(silent: true);
         _selectedAsset = null;
         _selectedSign = null;
         _selectedTrigger = null;
         _selectedWater = null;
         _selectedCrossing = null;
+        _selectedTerrain = null;
         if (_selected != null) Select(null);
     }
 
@@ -138,13 +141,15 @@ public partial class Main
 
         // Road nodes of ANY road (finished roads included - the bug case).
         foreach (var road in _roads)
+        {
+            if (!ItemEditorVisible(SelRoad(road)) || road.Locked) continue;
             for (int i = 0; i < road.Nodes.Count; i++)
             {
                 var r = road; int idx = i;
                 Add("road", r.Nodes[idx] + Vector3.Up * 0.4f, PointPickPx, () =>
                 {
                     ClearSelections();
-                    _currentRoad = r;
+                    _currentRoad = r; _selNodeRoad = r; _selNodeIndex = idx;
                     AttachGizmo(() => r.Nodes[idx],
                         p => { r.Nodes[idx] = p; RebuildRoadOnly(r); },
                         $"{r.Name} node {idx}");
@@ -182,12 +187,15 @@ public partial class Main
                     SetStatus($"{r.Name} node {idx} selected - drag move, RGB arrow axis move, Shift+drag height, Esc cancel.");
                 });
             }
+        }
 
         foreach (var pf in _prefabs)
         {
+            if (!ItemEditorVisible(SelPrefab(pf)) || pf.Locked) continue;
             var p = pf;
             Add("prefab", p.Center + Vector3.Up * 0.8f, 44f, () =>
             {
+                if (TryMultiMemberPick(SelPrefab(p), mouse)) return;
                 ClearSelections();
                 _currentPrefab = p;
                 AttachGizmo(() => p.Center, v => { p.Center = v; RebuildPrefabs(); }, p.Name);
@@ -208,6 +216,7 @@ public partial class Main
 
         foreach (var patch in _patches)
         {
+            if (!ItemEditorVisible(SelPatch(patch)) || patch.Locked) continue;
             var pa = patch;
             for (int i = 0; i < 9; i++)
             {
@@ -234,6 +243,7 @@ public partial class Main
             }
             Add("patch", pa.Center + Vector3.Up, 44f, () =>
             {
+                if (TryMultiMemberPick(SelPatch(pa), mouse)) return;
                 ClearSelections();
                 _currentPatch = pa;
                 AttachGizmo(() => pa.Center, v => { pa.Center = v; RebuildPatches(); }, pa.Name);
@@ -259,10 +269,12 @@ public partial class Main
 
         foreach (var placed in _placedAssets)
         {
-            if (placed.Node == null) continue;
+            if (placed.Node == null || !ItemEditorVisible(SelModel(placed))
+                || placed.Locked) continue;
             var a = placed;
             Add("asset", a.Pos + Vector3.Up * 2f, ObjectPickPx, () =>
             {
+                if (TryMultiMemberPick(SelModel(a), mouse)) return;
                 ClearSelections();
                 _selectedAsset = a;
                 AttachGizmo(() => a.Pos, v => { a.Pos = v; a.Node.Position = v; }, a.DefName);
@@ -298,9 +310,11 @@ public partial class Main
 
         foreach (var sign in _signs)
         {
+            if (!ItemEditorVisible(SelSign(sign)) || sign.Locked) continue;
             var s = sign;
             Add("sign", s.Pos + Vector3.Up * 3f, ObjectPickPx, () =>
             {
+                if (TryMultiMemberPick(SelSign(s), mouse)) return;
                 ClearSelections();
                 _selectedSign = s;
                 AttachGizmo(() => s.Pos, v => { s.Pos = v; s.Node.Position = v; }, s.Text);
@@ -325,9 +339,11 @@ public partial class Main
 
         foreach (var trigger in _triggers)
         {
+            if (!ItemEditorVisible(SelTrigger(trigger)) || trigger.Locked) continue;
             var t = trigger;
             Add("trigger", t.Pos + Vector3.Up * 4f, ObjectPickPx + 8f, () =>
             {
+                if (TryMultiMemberPick(SelTrigger(t), mouse)) return;
                 ClearSelections();
                 _selectedTrigger = t;
                 AttachGizmo(() => t.Pos, v => { t.Pos = v; t.Node.Position = v; }, t.Name);
@@ -358,9 +374,11 @@ public partial class Main
 
         foreach (var water in _waters)
         {
+            if (!ItemEditorVisible(SelWater(water)) || water.Locked) continue;
             var w = water;
             Add("water", w.Pos + Vector3.Up * 1f, ObjectPickPx + 8f, () =>
             {
+                if (TryMultiMemberPick(SelWater(w), mouse)) return;
                 ClearSelections();
                 _selectedWater = w;
                 AttachGizmo(() => w.Pos, v => { w.Pos = v; w.Node.Position = v; }, w.Name);
@@ -391,9 +409,11 @@ public partial class Main
 
         foreach (var crossing in _crossings)
         {
+            if (!ItemEditorVisible(SelCrossing(crossing)) || crossing.Locked) continue;
             var c = crossing;
             Add("crossing", c.Pos + Vector3.Up * 0.5f, ObjectPickPx, () =>
             {
+                if (TryMultiMemberPick(SelCrossing(c), mouse)) return;
                 ClearSelections();
                 _selectedCrossing = c;
                 AttachGizmo(() => c.Pos, v => { c.Pos = v; c.Node.Position = v; }, "Zebra crossing");
@@ -414,6 +434,50 @@ public partial class Main
             });
         }
 
+        foreach (var terrain in _terrains)
+        {
+            if (!ItemEditorVisible(SelTerrain(terrain)) || terrain.Locked) continue;
+            var t = terrain;
+            Add("terrain", t.Center + Vector3.Up, 44f, () =>
+            {
+                if (TryMultiMemberPick(SelTerrain(t), mouse)) return;
+                ClearSelections();
+                _selectedTerrain = t;
+                _currentTerrain = t;
+                RefreshTerrainPanel();
+                AttachGizmo(() => t.Center,
+                    v => { SetItemPos(SelTerrain(t), v); }, t.Name);
+                var start = t.Center; float startRot = t.RotationY;
+                float startX = t.SizeX, startZ = t.SizeZ;
+                BeginToolDrag(t.Name, mouse,
+                    m =>
+                    {
+                        if (_tool == "Rotate")
+                        {
+                            t.RotationY = startRot + ToolRotateDelta(m, _toolDragStartMouse);
+                            RebuildTerrain(t);
+                        }
+                        else if (_tool == "Scale")
+                        {
+                            float f = ToolScaleFactor(m, _toolDragStartMouse);
+                            t.SizeX = Mathf.Clamp(startX * f, 10f, 4000f);
+                            t.SizeZ = Mathf.Clamp(startZ * f, 10f, 4000f);
+                            RebuildTerrain(t);
+                        }
+                        else SetItemPos(SelTerrain(t),
+                            GroundDragPos(m, _toolDragStartMouse, start));
+                        UpdateStreaming(true);
+                    },
+                    () =>
+                    {
+                        t.Center = start; t.RotationY = startRot;
+                        t.SizeX = startX; t.SizeZ = startZ;
+                        RebuildTerrain(t);
+                    });
+                SetStatus($"{t.Name} selected - drag {_tool.ToLowerInvariant()}, RGB arrow axis move, R rotate, Del delete, Esc cancel.");
+            });
+        }
+
         if (candidates.Count == 0) return false;
         candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
         candidates[0].Pick();
@@ -429,7 +493,7 @@ public partial class Main
             "Move" => "Tool: Move - point/object click korle RGB arrow asbe, drag = move (Esc cancel).",
             "Rotate" => "Tool: Rotate - object click kore left/right drag = rotate (R = 15 deg).",
             "Scale" => "Tool: Scale - object click kore up/down drag = size (road node = width).",
-            _ => "Tool: Select - click = select + gizmo, drag = move."
+            _ => "Tool: Select - click select, Shift+click multi, drag empty = box-select."
         });
     }
 }

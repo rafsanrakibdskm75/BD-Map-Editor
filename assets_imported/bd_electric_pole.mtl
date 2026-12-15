@@ -1,0 +1,11 @@
+newmtl pole
+Kd 0.42 0.4 0.38
+
+newmtl crossarm
+Kd 0.35 0.3 0.26
+
+newmtl insulator
+Kd 0.75 0.78 0.8
+
+newmtl box
+Kd 0.3 0.36 0.34

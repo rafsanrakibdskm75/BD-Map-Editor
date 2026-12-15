@@ -1,0 +1,17 @@
+newmtl concrete
+Kd 0.62 0.6 0.56
+
+newmtl trim
+Kd 0.45 0.44 0.42
+
+newmtl glass
+Kd 0.16 0.24 0.3
+
+newmtl door
+Kd 0.3 0.2 0.12
+
+newmtl roof
+Kd 0.4 0.38 0.36
+
+newmtl accent
+Kd 0.55 0.3 0.2

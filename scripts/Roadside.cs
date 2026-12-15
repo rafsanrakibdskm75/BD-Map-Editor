@@ -144,8 +144,8 @@ public partial class Main
                 var node = LoadAssetNode(def);
                 if (node == null) return;
                 node.Name = "SideObject";
-                var pos = pts[i] + side * sign * (half + road.SideOffset);
-                pos.Y = pts[i].Y;
+                float off = sign * (half + road.SideOffset);
+                var pos = RoadPointAt(pts, i, off, 0f, RoadBankAt(road, pts, i));
                 node.Position = pos;
                 float rot = (road.SideFaceRoad ? yaw + (sign < 0 ? 90f : -90f) : 0f) + road.SideRotation;
                 float scale = road.SideScale * def.Scale;

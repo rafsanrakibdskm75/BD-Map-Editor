@@ -14,6 +14,9 @@ public partial class Main
         public float RotY;
         public float WaveSpeed = 1f, WaveHeight = 0.06f;
         public Node3D Node;
+        // v2.17.0 pro: hierarchy flags (persisted in DTO)
+        public bool Hidden, Locked;
+        public string Layer = "Default", GroupId = "";
     }
 
     readonly List<WaterData> _waters = new();
@@ -26,10 +29,12 @@ public partial class Main
 
     static (Color Shallow, Color Deep, float Speed, float Height) WaterPreset(string preset) => preset switch
     {
-        "River" => (new Color(0.2f, 0.5f, 0.45f, 0.8f), new Color(0.03f, 0.25f, 0.28f, 0.92f), 1.8f, 0.05f),
-        "Lake" => (new Color(0.12f, 0.4f, 0.55f, 0.78f), new Color(0.02f, 0.16f, 0.35f, 0.94f), 0.7f, 0.08f),
-        "Sea" => (new Color(0.1f, 0.45f, 0.6f, 0.82f), new Color(0.01f, 0.2f, 0.42f, 0.95f), 1.2f, 0.18f),
-        _ => (new Color(0.2f, 0.5f, 0.4f, 0.72f), new Color(0.04f, 0.28f, 0.24f, 0.9f), 0.5f, 0.03f), // Pond
+        // Natural BD water: murky green-brown pond, grey-green river,
+        // deep slate lake/sea - no cyan.
+        "River" => (new Color(0.36f, 0.46f, 0.38f, 0.85f), new Color(0.1f, 0.22f, 0.2f, 0.95f), 1.8f, 0.05f),
+        "Lake" => (new Color(0.3f, 0.44f, 0.4f, 0.82f), new Color(0.05f, 0.16f, 0.2f, 0.96f), 0.7f, 0.08f),
+        "Sea" => (new Color(0.28f, 0.46f, 0.44f, 0.85f), new Color(0.04f, 0.15f, 0.24f, 0.97f), 1.2f, 0.18f),
+        _ => (new Color(0.32f, 0.42f, 0.3f, 0.8f), new Color(0.07f, 0.16f, 0.12f, 0.94f), 0.5f, 0.03f), // Pond
     };
 
     void InitWater(Control root)
@@ -100,6 +105,15 @@ public partial class Main
             sm.SetShaderParameter("deep_color", deep);
             sm.SetShaderParameter("wave_speed", water.WaveSpeed);
             sm.SetShaderParameter("wave_height", water.WaveHeight);
+            sm.SetShaderParameter("flow_speed", water.WaveSpeed);
+            sm.SetShaderParameter("flow_direction",
+                new Vector2(Mathf.Cos(Mathf.DegToRad(water.RotY)),
+                            Mathf.Sin(Mathf.DegToRad(water.RotY))));
+            sm.SetShaderParameter("depth_fade", water.Preset switch
+                { "Sea" => 3f, "Lake" => 1.6f, "River" => 0.8f, _ => 0.4f });
+            sm.SetShaderParameter("foam_width", 0.16f);
+            sm.SetShaderParameter("wave_detail", _quality switch
+                { "Low" => 0.35f, "High" => 1f, _ => 0.7f });
             mat = sm;
         }
         else
@@ -122,6 +136,7 @@ public partial class Main
             MaterialOverride = mat
         });
         water.Node = node;
+        node.Visible = ItemEditorVisible(SelWater(water));
         _watersRoot.AddChild(node);
     }
 
