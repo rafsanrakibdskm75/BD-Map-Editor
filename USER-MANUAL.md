@@ -1,4 +1,6 @@
-# BD Map Editor - User Manual
+# BD Map Editor - User Manual (v2.18.0)
+
+New in v2.18.0: connect 2 road points = continuous mesh between them; Ctrl+click 3-5+ points + Multi Connect = one hub mesh, per-arm/side customize (flare/width), T-crossing markings. Ready maps in maps/ folder: dhaka-combined, dhaka-city, mawa-gazipur, airport-gazipur (Load kore khulo).
 
 ## Run (Windows)
 Unzip `BDMapEditor-Windows.zip`, double-click `BDMapEditor.exe`.

@@ -213,6 +213,16 @@ public partial class Main
                     }
                     return false; // own end: normal node drag handles it
                 }
+                if (_currentRoad != null && _currentRoad.Nodes.Count >= 2 &&
+                    _currentRoad.Nodes[^1].DistanceTo(node) > 0.6f)
+                {
+                    // Md rule: two endpoints connect -> continuous
+                    // road mesh between them (no merge, widths kept).
+                    ConnectEndpoints(_currentRoad,
+                        _currentRoad.Nodes.Count - 1, road,
+                        isStart ? 0 : road.Nodes.Count - 1);
+                    return true;
+                }
                 PushUndo();
                 if (_currentRoad == null || _currentRoad.Nodes.Count == 0)
                 {

@@ -51,6 +51,7 @@ public partial class Main
         "set_road_type", "set_lane_config",
         // Road Connection & Interchange
         "create_connection", "list_connections", "create_interchange",
+        "connect_endpoints", "connect_points",
         "get_network_graph",
     };
 
@@ -197,6 +198,13 @@ public partial class Main
                 Num("accelLaneWidth", 0, 14), Num("shoulderWidth", 0, 6),
                 Num("mergeStart", 0, 100000),
                 Num("mergeEnd", 0, 100000)),
+            "connect_points" => First(
+                p.TryGetProperty("points", out var mpts) &&
+                mpts.ValueKind == JsonValueKind.Array &&
+                mpts.GetArrayLength() >= 2
+                    ? "" : "connect_points: 'points' kompokkhe 2 ta " +
+                           "{road,node} lagbe (2-3+ point)",
+                Num("cornerRadius", 0, 20), Num("hubRadius", 0, 60)),
             "create_interchange" => First(Req("type"),
                 Num("size", 120, 900), Num("rot", -360, 360)),
             "add_sign_template" => First(Req("template"), Pos("pos"),
@@ -1090,9 +1098,121 @@ public partial class Main
                 });
             }
 
+            case "connect_endpoints":
+            case "connect_points":
             case "create_connection":
             {
-                string ctype = PStr(p, "type");
+                string ctype = cmd == "connect_endpoints"
+                    ? "EndpointBridge"
+                    : cmd == "connect_points" ? "MultiPoint"
+                    : PStr(p, "type");
+                if (ctype == "MultiPoint")
+                {
+                    var mpoints = new List<(RoadData, int)>();
+                    var marms = new List<MultiArm>();
+                    if (p.TryGetProperty("points", out var parr) &&
+                        parr.ValueKind == JsonValueKind.Array)
+                        foreach (var el in parr.EnumerateArray())
+                        {
+                            if (el.ValueKind != JsonValueKind.Object)
+                                continue;
+                            var rd = RoadByName(PStr(el, "road",
+                                PStr(el, "name")));
+                            if (rd == null) continue;
+                            int nd = (int)PFloat(el, "node",
+                                PFloat(el, "index",
+                                    rd.Nodes.Count - 1));
+                            mpoints.Add((rd, nd));
+                            marms.Add(new MultiArm
+                            {
+                                LeftFlare = PFloat(el, "leftFlare",
+                                    PFloat(p, "leftFlare", -1f)),
+                                RightFlare = PFloat(el, "rightFlare",
+                                    PFloat(p, "rightFlare", -1f)),
+                                LeftWidthAdd = PFloat(el, "leftWidth",
+                                    PFloat(p, "leftWidth", 0f)),
+                                RightWidthAdd = PFloat(el,
+                                    "rightWidth",
+                                    PFloat(p, "rightWidth", 0f)),
+                                SideMode = PStr(el, "sideMode",
+                                    PStr(p, "sideMode", "Both")),
+                            });
+                        }
+                    var mc = ConnectPoints(mpoints, pushUndo: true,
+                        PFloat(p, "cornerRadius", 10f),
+                        PFloat(p, "hubRadius", 0f),
+                        PBool(p, "crossingMarkings", true), marms);
+                    if (mc == null)
+                        return McpError("connect_points: kompokkhe " +
+                            "2 ta valid {road,node} point dao");
+                    var mArms = ResolveMultiArms(mc, out var mHub);
+                    return McpOk(new Dictionary<string, object>
+                    {
+                        ["id"] = mc.Id, ["type"] = mc.Type,
+                        ["points"] = mc.Arms.Count,
+                        ["hub"] = new[] { Math.Round(mHub.X, 2),
+                            Math.Round(mHub.Y, 2),
+                            Math.Round(mHub.Z, 2) },
+                        ["hubRadius"] = Math.Round(
+                            MultiHubRadius(mc, mArms, mHub), 2),
+                        ["arms"] = mArms.Select(g =>
+                        {
+                            var mm = MultiArmMetric(mc, g, mHub);
+                            return new Dictionary<string, object>
+                            {
+                                ["road"] = g.Road.Name,
+                                ["node"] = g.Idx,
+                                ["length"] = Math.Round(mm.Length, 2),
+                                ["coverage"] = Math.Round(
+                                    mm.Coverage, 4),
+                                ["gap"] = Math.Round(mm.Gap, 4),
+                                ["elevDelta"] = Math.Round(
+                                    mm.ElevDelta, 4),
+                            };
+                        }).ToList(),
+                        ["connections"] = _connections.Count,
+                    });
+                }
+                if (ctype == "EndpointBridge")
+                {
+                    var fromR = RoadByName(PStr(p, "fromRoad",
+                        PStr(p, "road", PStr(p, "name"))));
+                    var toR = RoadByName(PStr(p, "toRoad",
+                        PStr(p, "connectingRoad", PStr(p, "connecting"))));
+                    if (fromR == null || toR == null)
+                        return McpError("connect_endpoints: fromRoad/toRoad dao (road name)");
+                    int fn = (int)PFloat(p, "fromNode",
+                        fromR.Nodes.Count - 1);
+                    int tn = (int)PFloat(p, "toNode", 0);
+                    var bc = ConnectEndpoints(fromR, fn, toR, tn,
+                        pushUndo: true,
+                        PFloat(p, "cornerRadius", 10f),
+                        PFloat(p, "leftFlare", -1f),
+                        PFloat(p, "rightFlare", -1f),
+                        PFloat(p, "leftWidth", 0f),
+                        PFloat(p, "rightWidth", 0f),
+                        PStr(p, "sideMode", "Both"),
+                        PBool(p, "crossingMarkings", true));
+                    if (bc == null)
+                        return McpError("connect_endpoints: same point / invalid node");
+                    var bm = BridgeGapMetric(bc);
+                    return McpOk(new Dictionary<string, object>
+                    {
+                        ["id"] = bc.Id, ["type"] = bc.Type,
+                        ["fromRoad"] = bc.FromRoad,
+                        ["fromNode"] = bc.FromNode,
+                        ["toRoad"] = bc.ToRoad, ["toNode"] = bc.ToNode,
+                        ["bridgeLength"] = Math.Round(bm.Length, 2),
+                        ["coverage"] = Math.Round(bm.Coverage, 4),
+                        ["elevDelta"] = Math.Round(bm.ElevDelta, 4),
+                        ["leftFlare"] = bc.LeftFlare,
+                        ["rightFlare"] = bc.RightFlare,
+                        ["leftWidth"] = bc.LeftWidthAdd,
+                        ["rightWidth"] = bc.RightWidthAdd,
+                        ["sideMode"] = bc.BridgeSideMode,
+                        ["connections"] = _connections.Count,
+                    });
+                }
                 if (!ConnectionTypes.Contains(ctype))
                     return McpError($"unknown connection type '{ctype}'. Types: {string.Join(", ", ConnectionTypes)}");
                 var main = FindRoad(p);
@@ -1160,6 +1280,26 @@ public partial class Main
                             ["shoulderWidth"] = c.ShoulderWidth,
                             ["mergeStart"] = c.MergeStart,
                             ["mergeEnd"] = c.MergeEnd,
+                            ["bridgeMesh"] = c.BridgeMesh,
+                            ["fromRoad"] = c.FromRoad,
+                            ["fromNode"] = c.FromNode,
+                            ["toRoad"] = c.ToRoad,
+                            ["toNode"] = c.ToNode,
+                            ["multiMesh"] = c.MultiMesh,
+                            ["hubRadius"] = c.HubRadius,
+                            ["arms"] = (c.Arms ?? new List<MultiArm>())
+                                .Select(a =>
+                                    new Dictionary<string, object>
+                                    {
+                                        ["road"] = a.Road,
+                                        ["node"] = a.Node,
+                                        ["leftFlare"] = a.LeftFlare,
+                                        ["rightFlare"] = a.RightFlare,
+                                        ["leftWidth"] = a.LeftWidthAdd,
+                                        ["rightWidth"] =
+                                            a.RightWidthAdd,
+                                        ["sideMode"] = a.SideMode,
+                                    }).ToList(),
                         }).ToList(),
                     ["count"] = _connections.Count,
                 });

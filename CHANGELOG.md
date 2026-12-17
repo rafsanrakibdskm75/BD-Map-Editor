@@ -1,5 +1,28 @@
 # BD Map Editor - Changelog
 
+## v2.18.0 (2026-12-17) - Continuous connect mesh + MultiPoint + BD maps
+- **EndpointBridge continuous mesh**: connecting two road points/endpoints auto-generates one continuous road mesh between them (tangent-aligned, width/elevation interpolated, edge lines + dashed centreline continuous, curb-return flare at T mouth; coverage 100%, elevDelta 0.000). UI snap + MCP `connect_endpoints`.
+- **Per-side customize**: Left/Right flare + width add independent, side mode Both/LeftOnly/RightOnly/None, panel sliders+spinboxes live preview, DTO/MCP; ramp merge uses same fields.
+- **T-crossing markings**: zebra all approaches, stop line, give-way triangles, turn arrows, lane-guide dashes, centreline stops before junction.
+- **MultiPoint connect**: 2,3,4,5+ points connect with ONE continuous hub mesh; per-arm flare/width/side mode, hub radius + corner radius customize; UI Ctrl+click + MCP `connect_points`; every arm coverage 100%, gap 0.000m.
+- **BD maps included** (maps/ in release zip): airport-gazipur, mawa-gazipur (Padma Bridge), dhaka-city (Mirpur/Banani/Badda/Rampura/Savar/Nabinagar, Google-Maps layout), dhaka-combined (Mawa->Gazipur + Dhaka city one map).
+- Junction connect fix (Dhaka city "road connect hoi ni"): prefab arms now follow real road approach directions/widths instead of fixed cardinal angles; junction = one shared pavement bounded by curb-return fillets (corner radius 10m arterial / 7.6m collector / 5m local) with lane-continuity guide dashes; square centre pad removed when roads touch; validator prefab connectivity by real approaches. Dhaka city map: Mirpur 10 approaches trimmed to roundabout ring, floating manual zebras removed (auto intersection markings align to approaches), backup dhaka-city-backup.bdmap. Max junction endpoint gap 0.005m.
+- **Railing fix**: Steel Tube railing stepped `i += 2` over spline
+  samples, skipping alternate segments (isolated bars, big gaps).
+  Rails are now continuous tubes along every spline sample
+  (Steel Tube 3 rails, Cable 3 cables), posts placed by arc
+  length including both ends, end terminals added.
+  Self-test: railing-continuity (coverage >=98%).
+- **Junction flush join**: boundary-polygon junction surface
+  (was flat disc below ribbon = black gap), widest-road material,
+  white edge outline, endpoint-on-spline joins covered.
+  Self-test: junction-flush (coverage/elevation).
+- **Road points better**: every node marker on all roads,
+  screen-space size, index labels, color code (start green /
+  end magenta / current orange / selected yellow / others cyan),
+  hover label with road+node+distance, pick radius 32->44px.
+  Self-test: points-all-visible.
+
 ## v2.17.0 (2026-12-15) - Road Pro shob tools + Ramp Connect + Interchange
 - Boro release: multi-select/hierarchy/layers, Road Pro (lanes/banking/
   geometry/profile/cross-section/surface/markings/roadside/operations

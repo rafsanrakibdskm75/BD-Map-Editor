@@ -158,48 +158,250 @@ public partial class Main
     // Flat fan disc at connected nodes so road ribbons meeting at an
     // angle / T-junction / prefab arm leave no wedge gap. Only the
     // earliest road touching the point builds it (no duplicates).
+    // Boundary polygon for a junction: edge points of every
+    // touching road at reach along each approach direction,
+    // angle-sorted. Covers the wedge between roads of different
+    // widths/angles flush (old flat disc sat BELOW the ribbon at
+    // y=0.045 vs road 0.05, leaving a black gap strip).
+    // Approaches at a junction node: (dir, halfWidth) per road leg,
+    // dir = spline tangent leaving the junction.
+    List<(Vector3 Dir, float Half)> JunctionApproaches(Vector3 node,
+        List<RoadData> touching)
+    {
+        var list = new List<(Vector3, float)>();
+        foreach (var r in touching)
+            for (int i = 0; i < r.Nodes.Count; i++)
+            {
+                if (r.Nodes[i].DistanceTo(node) >= 0.6f) continue;
+                foreach (int j in new[] { i - 1, i + 1 })
+                {
+                    if (j < 0 || j >= r.Nodes.Count) continue;
+                    Vector3 tan;
+                    if (i == 0) tan = r.Nodes[1] - r.Nodes[0];
+                    else if (i == r.Nodes.Count - 1)
+                        tan = r.Nodes[i] - r.Nodes[i - 1];
+                    else tan = r.Nodes[i + 1] - r.Nodes[i - 1];
+                    var dir = j > i ? tan : -tan;
+                    dir.Y = 0;
+                    if (dir.Length() < 0.01f) continue;
+                    dir = dir.Normalized();
+                    int dup = list.FindIndex(a => a.Item1.Dot(dir) > 0.94f);
+                    if (dup >= 0)
+                    {
+                        if (r.Width / 2f > list[dup].Item2)
+                            list[dup] = (list[dup].Item1, r.Width / 2f);
+                    }
+                    else list.Add((dir, r.Width / 2f));
+                }
+            }
+        return list.OrderBy(a => Mathf.Atan2(a.Item1.Z, a.Item1.X))
+                   .ToList();
+    }
+
+    // ONE shared junction pavement bounded by curb returns (not
+    // overlapping streets): boundary = approach edge lines joined
+    // by fillet arcs at corners. Corner radius by widest approach:
+    // arterial/bus-truck ~9-12m, collector ~7.6m, local ~4.5-6m
+    // (BD RHD T-junction 8-12m compound curve). Approaches are
+    // trimmed at `reach`; the pavement covers the interior flush.
+    List<Vector3> JunctionPatchPolygon(Vector3 node,
+        List<RoadData> touching)
+    {
+        var apps = JunctionApproaches(node, touching);
+        if (apps.Count < 2) return new List<Vector3>();
+        float maxHalf = apps.Max(a => a.Half);
+        float reach = maxHalf * 1.7f + 4f;
+        float cornerR = maxHalf >= 10f ? 10f
+            : maxHalf >= 7f ? 7.6f : 5f;
+        // edge point pairs per approach, CCW order
+        var corners = new List<(Vector3 P, Vector3 Dir)>();
+        foreach (var (dir, half) in apps)
+        {
+            var side = new Vector3(-dir.Z, 0, dir.X).Normalized();
+            var c = node + dir * reach;
+            // CCW: right edge then left edge (angle order)
+            corners.Add((c - side * (half + 0.15f), dir));
+            corners.Add((c + side * (half + 0.15f), dir));
+        }
+        corners = corners
+            .OrderBy(q => Mathf.Atan2(q.P.Z - node.Z, q.P.X - node.X))
+            .ToList();
+        var pts = new List<Vector3>();
+        for (int i = 0; i < corners.Count; i++)
+        {
+            var (a, dirA) = corners[i];
+            var (b, dirB) = corners[(i + 1) % corners.Count];
+            pts.Add(a + Vector3.Up * 0.058f);
+            if (dirA.Dot(dirB) > 0.94f) continue; // same approach mouth
+            // curb return: quadratic bezier A -> edge-line
+            // intersection -> B, pulled in by corner radius
+            var ctrl = EdgeLineIntersect(a, dirA, b, dirB);
+            if (ctrl == null) continue;
+            var c = ctrl.Value;
+            float pull = Math.Min(cornerR,
+                Math.Min(a.DistanceTo(c), b.DistanceTo(c)) * 0.8f);
+            var a2 = a + (c - a).Normalized() * pull;
+            var b2 = b + (c - b).Normalized() * pull;
+            pts.Add(a2 + Vector3.Up * 0.058f);
+            for (int k = 1; k < 6; k++)
+            {
+                float t = k / 6f;
+                var q = a2.Lerp(c, t).Lerp(c.Lerp(b2, t), t);
+                pts.Add(q + Vector3.Up * 0.058f);
+            }
+            pts.Add(b2 + Vector3.Up * 0.058f);
+        }
+        var dedup = new List<Vector3>();
+        foreach (var q in pts)
+            if (dedup.Count == 0 || dedup[^1].DistanceTo(q) > 0.05f)
+                dedup.Add(q);
+        return dedup;
+    }
+
+    static Vector3? EdgeLineIntersect(Vector3 a, Vector3 dirA,
+        Vector3 b, Vector3 dirB)
+    {
+        float det = dirA.X * dirB.Z - dirA.Z * dirB.X;
+        if (Math.Abs(det) < 0.001f) return null;
+        var ab = b - a;
+        float t = (ab.X * dirB.Z - ab.Z * dirB.X) / det;
+        var p = a + dirA * t;
+        // control must sit outside both edge points (corner side)
+        if (p.DistanceTo(a) > 60f || p.DistanceTo(b) > 60f) return null;
+        return p;
+    }
+
+    // Gap metric: min boundary radius vs widest half-width
+    // (coverage >= 1 = no wedge gap), elevation delta vs ribbon.
+    (float Coverage, float ElevDelta, int BoundaryPts)
+        JunctionGapMetric(Vector3 node, List<RoadData> touching)
+    {
+        var poly = JunctionPatchPolygon(node, touching);
+        float maxHalf = touching.Max(r => r.Width) / 2f;
+        float minR = poly.Count > 0
+            ? poly.Min(q => new Vector2(q.X - node.X, q.Z - node.Z).Length())
+            : 0f;
+        // edge-to-edge: distance from node to each polygon edge
+        for (int i = 0; i < poly.Count; i++)
+        {
+            var a = poly[i]; var b = poly[(i + 1) % poly.Count];
+            var ab = new Vector2(b.X - a.X, b.Z - a.Z);
+            var ap = new Vector2(node.X - a.X, node.Z - a.Z);
+            float t = ab.LengthSquared() > 0.0001f
+                ? Mathf.Clamp(ap.Dot(ab) / ab.LengthSquared(), 0f, 1f) : 0f;
+            minR = Math.Min(minR, (ap - ab * t).Length());
+        }
+        return (maxHalf > 0 ? minR / maxHalf : 0f, 0.058f - 0.05f,
+                poly.Count);
+    }
+
     void BuildJunctionPatches(Node3D holder, RoadData road, List<Vector3> pts)
     {
         foreach (var node in road.Nodes)
         {
             var touching = _roads.Where(r => r.Nodes.Any(n =>
                 n.DistanceTo(node) < 0.6f)).ToList();
+            // Endpoint landing on another road's spline (not on a
+            // node) also needs a flush patch.
+            if (touching.Count < 2 && TryNearestRoadSpline(node, road,
+                    30f, out var nearRoad, out _, out var hitPt)
+                && hitPt.DistanceTo(node) < nearRoad.Width / 2f + 1f)
+                touching.Add(nearRoad);
             bool prefabTouch = _prefabs.Any(pf =>
                 PrefabArmEnds(pf).Any(a => a.DistanceTo(node) < 3f));
             if (touching.Count < 2 && !prefabTouch) continue;
             if (touching.Count > 0 && touching[0] != road) continue;
-            float radius = touching.Count > 0
-                ? touching.Max(r => r.Width) * 0.62f
-                : road.Width * 0.62f;
-            var verts = new List<Vector3> { node + Vector3.Up * 0.045f };
-            var normals = new List<Vector3> { Vector3.Up };
-            var uvs = new List<Vector2> { new(0.5f, 0.5f) };
+            if (touching.Count == 0) touching.Add(road);
+            var poly = JunctionPatchPolygon(node, touching);
+            if (poly.Count < 3) continue;
+            var widest = touching.OrderByDescending(r => r.Width).First();
+            var centre = node + Vector3.Up * 0.058f;
+            // Planar world UVs so asphalt texture matches the
+            // adjoining ribbons (fixed 0..1 tri UVs sampled a
+            // near-black texel -> black rectangle at the join).
+            var verts = new List<Vector3> { centre };
+            verts.AddRange(poly);
             var idx = new List<int>();
-            const int seg = 20;
-            for (int i = 0; i <= seg; i++)
-            {
-                float a = i / (float)seg * Mathf.Tau;
-                verts.Add(node + new Vector3(Mathf.Cos(a) * radius, 0.045f,
-                    Mathf.Sin(a) * radius));
-                normals.Add(Vector3.Up);
-                uvs.Add(new Vector2(0.5f + Mathf.Cos(a) * 0.5f,
-                    0.5f + Mathf.Sin(a) * 0.5f));
-                if (i > 0) idx.AddRange(new[] { 0, i + 1, i });
-            }
+            for (int i = 0; i < poly.Count; i++)
+                idx.AddRange(new[] { 0, 1 + i, 1 + (i + 1) % poly.Count });
             var arrays = new Godot.Collections.Array();
             arrays.Resize((int)Mesh.ArrayType.Max);
             arrays[(int)Mesh.ArrayType.Vertex] = verts.ToArray();
-            arrays[(int)Mesh.ArrayType.Normal] = normals.ToArray();
-            arrays[(int)Mesh.ArrayType.TexUV] = uvs.ToArray();
+            arrays[(int)Mesh.ArrayType.Normal] =
+                verts.Select(_ => Vector3.Up).ToArray();
+            arrays[(int)Mesh.ArrayType.TexUV] = verts
+                .Select(v => new Vector2(0.5f, (v.X + v.Z) / 10f)).ToArray();
             arrays[(int)Mesh.ArrayType.Index] = idx.ToArray();
             var mesh = new ArrayMesh();
             mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-            holder.AddChild(new MeshInstance3D
+            if (mesh != null)
+                holder.AddChild(new MeshInstance3D
+                {
+                    Name = "JunctionPatch",
+                    Mesh = mesh,
+                    MaterialOverride = RoadSurfaceMat(widest),
+                });
+            // White edge line around the junction boundary so edge
+            // markings read continuous across the join.
+            var edge = new MeshAccum();
+            for (int i = 0; i < poly.Count; i++)
             {
-                Name = "JunctionPatch",
-                Mesh = mesh,
-                MaterialOverride = RoadSurfaceMat(road),
-            });
+                var a = poly[i]; var b = poly[(i + 1) % poly.Count];
+                var ai = centre + (a - centre) * 0.965f + Vector3.Up * 0.008f;
+                var bi = centre + (b - centre) * 0.965f + Vector3.Up * 0.008f;
+                edge.QuadUp(a + Vector3.Up * 0.008f,
+                    b + Vector3.Up * 0.008f, bi, ai);
+            }
+            // Lane continuity: dashed guide lines connecting
+            // opposite approach centrelines through the pavement.
+            var apps = JunctionApproaches(node, touching);
+            var guide = new MeshAccum();
+            float reach = apps.Max(a => a.Half) * 1.7f + 4f;
+            for (int i = 0; i < apps.Count; i++)
+                for (int j = i + 1; j < apps.Count; j++)
+                {
+                    if (apps[i].Dir.Dot(apps[j].Dir) > -0.55f) continue;
+                    var a = node + apps[i].Dir * reach;
+                    var b = node + apps[j].Dir * reach;
+                    var side = new Vector3(-(b - a).Normalized().Z, 0,
+                        (b - a).Normalized().X) * 0.09f;
+                    int dashes = Math.Max(3, (int)(a.DistanceTo(b) / 3f));
+                    for (int k = 0; k < dashes; k += 2)
+                    {
+                        var p0 = a.Lerp(b, k / (float)dashes)
+                            + Vector3.Up * 0.07f;
+                        var p1 = a.Lerp(b, (k + 1) / (float)dashes)
+                            + Vector3.Up * 0.07f;
+                        guide.QuadUp(p0 - side, p0 + side,
+                            p1 + side, p1 - side);
+                    }
+                }
+            var guideMesh = guide.Build();
+            if (guideMesh != null)
+                holder.AddChild(new MeshInstance3D
+                {
+                    Name = "JunctionLaneGuide",
+                    Mesh = guideMesh,
+                    MaterialOverride = new StandardMaterial3D
+                    {
+                        AlbedoColor = new Color(0.95f, 0.9f, 0.6f),
+                        Roughness = 0.8f,
+                        CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                    },
+                });
+            var edgeMesh = edge.Build();
+            if (edgeMesh != null)
+                holder.AddChild(new MeshInstance3D
+                {
+                    Name = "JunctionEdge",
+                    Mesh = edgeMesh,
+                    MaterialOverride = new StandardMaterial3D
+                    {
+                        AlbedoColor = new Color(0.95f, 0.95f, 0.92f),
+                        Roughness = 0.8f,
+                        CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                    },
+                });
         }
     }
 
@@ -453,16 +655,14 @@ public partial class Main
         }
         foreach (var pf in _prefabs)
         {
-            foreach (float a in PrefabAngles(pf.Type))
+            foreach (var (dir, armWidth) in PrefabApproaches(pf))
             {
-                float rad = Mathf.DegToRad(a + pf.RotationY);
-                var dir = new Vector3(Mathf.Sin(rad), 0, Mathf.Cos(rad));
                 var pts = new List<Vector3>
-                    { pf.Center, pf.Center + dir * pf.ArmLength };
+                    { pf.Center, pf.Center + dir * PrefabArmReach(pf) };
                 root.AddChild(new MeshInstance3D
                 {
                     Name = pf.Name + "_collision",
-                    Mesh = RibbonMesh(pts, pf.RoadWidth, 0.04f),
+                    Mesh = RibbonMesh(pts, armWidth, 0.04f),
                     MaterialOverride = mat,
                 });
             }

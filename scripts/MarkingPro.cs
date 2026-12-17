@@ -861,23 +861,21 @@ public partial class Main
         var root = new Node3D { Name = "IntersectionMarkings" };
         holder.AddChild(root);
         var acc = new MeshAccum();
-        float hw = pf.RoadWidth / 2f;
-        foreach (float a in PrefabAngles(pf.Type))
+        foreach (var (dir, armWidth) in PrefabApproaches(pf))
         {
-            float rad = Mathf.DegToRad(a + pf.RotationY);
-            var dir = new Vector3(Mathf.Sin(rad), 0, Mathf.Cos(rad));
+            float hw = armWidth / 2f;
             var side = new Vector3(-dir.Z, 0, dir.X);
             // approach frame: at arm, facing centre (travel = -dir)
             Vector3 P(float distFromCentre, float lateral) =>
                 pf.Center + dir * distFromCentre + side * lateral
                 + Vector3.Up * (MarkingSurfaceOffset + 0.01f);
-            float zebraD = Math.Max(hw + 2.2f, pf.ArmLength * 0.42f);
+            float zebraD = pf.Type == "Roundabout" ? pf.ArmLength * 0.55f + pf.RoadWidth / 2f + 3.5f : Math.Max(hw + 2.2f, Math.Min(pf.ArmLength, 34f) * 0.55f);
             // zebra stripes across arm
-            int stripes = Math.Max(2, (int)(pf.RoadWidth / 1.2f));
+            int stripes = Math.Max(2, (int)(armWidth / 1.2f));
             for (int i = 0; i < stripes; i++)
             {
-                float o = -hw + (i + 0.5f) * (pf.RoadWidth / stripes);
-                float sw = pf.RoadWidth / stripes * 0.28f;
+                float o = -hw + (i + 0.5f) * (armWidth / stripes);
+                float sw = armWidth / stripes * 0.28f;
                 acc.Quad(P(zebraD - 1.4f, o - sw), P(zebraD - 1.4f, o + sw),
                          P(zebraD + 1.4f, o + sw), P(zebraD + 1.4f, o - sw));
             }
@@ -901,7 +899,7 @@ public partial class Main
                          P(stopD + 0.25f, hw - 0.3f), P(stopD + 0.25f, 0.15f));
             }
             // straight+turn arrow on entry lane, pointing to centre
-            float arrowD = Math.Min(pf.ArmLength - 3f, stopD + 6f);
+            float arrowD = stopD + 6f;
             var centre = P(arrowD, hw / 2f);
             // local x -> -side (mirror), local z -> -dir (to centre)
             var poly = ArrowPoly.Select(p =>

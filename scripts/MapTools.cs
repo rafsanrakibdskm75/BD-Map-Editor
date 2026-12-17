@@ -149,6 +149,14 @@ public partial class Main
             GD.Print($"SELFTEST {(ok ? "PASS" : "FAIL")} {name} {detail}");
             if (ok) pass++; else fail++;
         }
+        // Test-profile guard: a persisted Streaming=Off (e.g. left by a
+        // --streaming-off screenshot run + SaveSettings) makes
+        // ApplyQuality keep radius 0, failing quality-presets /
+        // sector-streaming-5km / terrain-chunk-streaming even though
+        // the code is fine. Force Medium for the test, restore the
+        // profile value before the final SaveSettings below.
+        string profileStreaming = _streamingMode;
+        if (_streamingMode == "Off") SetStreamingMode("Medium");
         try
         {
             Check("roads-loaded", _roads.Count >= 2, $"roads={_roads.Count}");
@@ -432,7 +440,7 @@ public partial class Main
             string mcpBad = DispatchMcpCommand(
                 "{\"command\":\"place_model\",\"params\":{\"asset\":\"no_such_model\",\"pos\":[0,0,0]}}");
             Check("mcp-place-list-info", mcpPlace.Contains("\"ok\":true")
-                && mcpList.Contains("McpRoad") && mcpInfo.Contains("\"version\":\"2.17.0\"")
+                && mcpList.Contains("McpRoad") && mcpInfo.Contains("\"version\":\"2.18.0\"")
                 && mcpBad.Contains("\"ok\":false"), mcpPlace);
             string mcpHw = DispatchMcpCommand(
                 "{\"command\":\"generate_highway\",\"params\":{\"from\":[0,0,600],\"to\":[5000,0,600],\"name\":\"McpHighway\"}}");
@@ -1465,7 +1473,7 @@ public partial class Main
                         undoRes.Contains("undone") &&
                         redoRes.Contains("redone") &&
                         System.IO.File.Exists(McpAuditPath) &&
-                        McpCommands.Length == 57,
+                        McpCommands.Length == 59,
                         $"tools={McpCommands.Length}");
                     Restore(snap0);
 
@@ -2386,7 +2394,7 @@ public partial class Main
                 Check("interchange-presets",
                     cr >= 10 && cc >= 8 && dr >= 6 && dc >= 4
                     && InterchangeTypes.Length == 6
-                    && ConnectionTypes.Length == 15,
+                    && ConnectionTypes.Length == 17,
                     $"clover roads={cr} conn={cc}; diamond roads={dr} conn={dc}");
                 // --- critical geometry repair checks ---
                 var cloverRoads = _roads.Skip(roadsB).Take(cr).ToList();
@@ -2756,7 +2764,325 @@ public partial class Main
                 Restore(beforeRp);
             }
 
-            Check("production-version", AppVersion == "2.17.0", AppVersion);
+
+            // Railing continuity (Md screenshot bug: Steel Tube
+            // stepped i += 2, skipping alternate segments).
+            {
+                var rr = new RoadData { Name = "RailTest", Width = 7f,
+                    Railing = true, RailingType = "Steel Tube",
+                    BankAngleDeg = 6f };
+                rr.Nodes.AddRange(new[]
+                {
+                    new Vector3(0, 0, 500), new Vector3(40, 1, 512),
+                    new Vector3(80, 3, 500), new Vector3(120, 2, 478),
+                });
+                var rpts = SampleSpline(rr.Nodes);
+                var holder = new Node3D();
+                BuildRailingVariant(holder, rr, rpts);
+                int rails = 0, terminals = 0, posts = 0;
+                void Scan(Node n)
+                {
+                    if (n.Name.ToString().Contains("RailingRail")) rails++;
+                    if (n.Name.ToString().Contains("RailingTerminal")) terminals++;
+                    if (n is MultiMeshInstance3D mmi &&
+                        n.Name.ToString().Contains("RailingPosts"))
+                        posts += mmi.Multimesh.InstanceCount;
+                    foreach (var c in n.GetChildren()) Scan(c);
+                }
+                Scan(holder);
+                var met = RailingMetrics(rr, rpts, rr.Width / 2f + 0.6f);
+                Check("railing-continuity",
+                    rails >= 6 && terminals >= 4 && posts >= 20 &&
+                    met.Coverage >= 0.98f && met.MaxGap < 4f &&
+                    met.PostGapMax <= 4.05f,
+                    $"rails={rails} terminals={terminals} posts={posts} " +
+                    $"coverage={met.Coverage:P1} maxGap={met.MaxGap:0.00}m " +
+                    $"postGap={met.PostGapMax:0.00}m");
+                holder.Free();
+            }
+
+
+            // Endpoint connect (Md rule): two road points connect
+            // -> continuous mesh between them, 100% gap coverage,
+            // elevation delta 0.000, DTO + undo + export.
+            {
+                string beforeE = Snapshot();
+                var ea = new RoadData { Name = "EndA", Width = 14f,
+                    Railing = false };
+                ea.Nodes.AddRange(new[] { new Vector3(-60, 0, 700),
+                    new Vector3(-16, 0, 700) });
+                var eb = new RoadData { Name = "EndB", Width = 7f,
+                    Railing = false };
+                eb.Nodes.AddRange(new[] { new Vector3(18, 2.5f, 694),
+                    new Vector3(60, 2.5f, 690) });
+                var em = new RoadData { Name = "EndMain", Width = 7f,
+                    Railing = false };
+                em.Nodes.AddRange(new[] { new Vector3(-55, 0, 760),
+                    new Vector3(0, 0, 760), new Vector3(55, 0, 760) });
+                var et = new RoadData { Name = "EndBranch", Width = 7f,
+                    Railing = false };
+                et.Nodes.AddRange(new[] { new Vector3(0, 0, 705),
+                    new Vector3(0, 0, 746) });
+                _roads.Add(ea); _roads.Add(eb);
+                _roads.Add(em); _roads.Add(et);
+                var bc = ConnectEndpoints(ea, 1, eb, 0);
+                var bm = BridgeGapMetric(bc);
+                var holder = BuildEndpointBridgeHolder(bc, false);
+                bool meshOk = holder != null && holder.GetChildren()
+                    .Any(ch => ch.Name.ToString()
+                        .StartsWith("ConnectionBridge_"));
+                bool marksOk = holder != null && holder.GetChildren()
+                    .Count(ch => ch.Name.ToString()
+                        .Contains("BridgeEdge") ||
+                        ch.Name.ToString().Contains("BridgeCentre")) == 2;
+                Check("endpoint-bridge-mesh",
+                    bc != null && meshOk && marksOk &&
+                    bm.Coverage >= 0.999f && bm.ElevDelta <= 0.0005f,
+                    $"coverage={bm.Coverage:P1} " +
+                    $"elevDelta={bm.ElevDelta:0.000} len={bm.Length:0.0} " +
+                    $"mesh={meshOk} marks={marksOk}");
+                holder?.Free();
+                var tc = ConnectEndpoints(et, 1, em, 1,
+                    pushUndo: false);
+                var tm = BridgeGapMetric(tc);
+                float flareW = BridgeWidthAt(tc, et, em, true, false, 1f);
+                Check("endpoint-bridge-tjunction",
+                    tc != null && tm.Coverage >= 0.999f &&
+                    tm.ElevDelta <= 0.0005f && flareW > em.Width,
+                    $"coverage={tm.Coverage:P1} " +
+                    $"elevDelta={tm.ElevDelta:0.000} flareW={flareW:0.0}");
+                string eJson = Snapshot();
+                bool dtoOk = eJson.Contains("EndpointBridge") &&
+                    eJson.Contains("\"FromRoad\": \"EndA\"");
+                Restore(eJson);
+                var back = _connections.FirstOrDefault(
+                    c => c.Type == "EndpointBridge" &&
+                         c.FromRoad == "EndA");
+                Check("endpoint-bridge-dto",
+                    dtoOk && back != null && back.BridgeMesh &&
+                    back.FromNode == 1 && back.ToRoad == "EndB" &&
+                    BridgeGapMetric(back).Coverage >= 0.999f,
+                    $"dto={dtoOk} back={back != null}");
+                var bridgeIssues = new List<string>();
+                ValidateEndpointBridges((sev, cat, msg, kind, idx,
+                    name, pos) => bridgeIssues.Add(sev + ": " + msg));
+                Check("endpoint-bridge-validator",
+                    bridgeIssues.Count == 0 &&
+                    McpCommands.Contains("connect_endpoints"),
+                    string.Join(";", bridgeIssues));
+                // Per-side customize + T-crossing markings (Md).
+                tc.LeftFlare = 18f; tc.RightFlare = 4f;
+                tc.LeftWidthAdd = 2.5f; tc.RightWidthAdd = -1f;
+                var (hl2, hr2) = BridgeHalfWidths(tc, et, em,
+                    true, false, 0.85f);
+                var tholder = BuildEndpointBridgeHolder(tc, false);
+                bool crossOk = tholder != null &&
+                    tholder.GetChildren().Any(ch => ch.Name
+                        .ToString().Contains("TCrossing"));
+                string cJson = Snapshot();
+                bool cDto = cJson.Contains("LeftFlare") &&
+                    cJson.Contains("BridgeSideMode") &&
+                    cJson.Contains("CrossingMarkings");
+                Check("bridge-per-side-customize",
+                    hl2 - hr2 > 4f && crossOk && cDto,
+                    $"leftHalf={hl2:0.0} rightHalf={hr2:0.0} " +
+                    $"asym={hl2 - hr2:0.0} crossing={crossOk} dto={cDto}");
+                tholder?.Free();
+                tc.BridgeSideMode = "LeftOnly";
+                var (hl3, hr3) = BridgeHalfWidths(tc, et, em,
+                    true, false, 1f);
+                Check("bridge-side-mode-leftonly",
+                    hl3 > em.Width / 2f + 4f &&
+                    Math.Abs(hr3 - em.Width / 2f) < 0.01f,
+                    $"leftHalf={hl3:0.0} rightHalf={hr3:0.0}");
+                tc.BridgeSideMode = "Both";
+                string eObj = ProjectSettings.GlobalizePath(
+                    "user://selftest_bridge.obj");
+                ExportObj(eObj);
+                Check("endpoint-bridge-export",
+                    System.IO.File.Exists(eObj) &&
+                    System.IO.File.ReadAllText(eObj)
+                        .Contains("ConnectionBridge_"),
+                    eObj);
+                Restore(beforeE);
+                Check("endpoint-bridge-undo-restore",
+                    !_connections.Any(c => c.FromRoad == "EndA") &&
+                    RoadByName("EndA") == null, "clean");
+            }
+
+
+            // Multi-point connect (Md): 2-3+ points -> ONE
+            // continuous mesh in the middle (hub + arms), per-arm
+            // customize, coverage 100% + gap 0.000 every arm.
+            {
+                string beforeM = Snapshot();
+                RoadData MArm(string name, float angDeg, float width,
+                    float y = 0f)
+                {
+                    float a = Mathf.DegToRad(angDeg);
+                    var u = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+                    var r = new RoadData { Name = name, Width = width,
+                        Railing = false };
+                    r.Nodes.Add(u * 62f + new Vector3(0, y, 900));
+                    r.Nodes.Add(u * 30f + new Vector3(0, y, 900));
+                    _roads.Add(r);
+                    return r;
+                }
+                // 3-point Y, mixed widths/elevation
+                var m1 = MArm("MultiA", -90, 7f);
+                var m2 = MArm("MultiB", 30, 14f, 1.5f);
+                var m3 = MArm("MultiC", 150, 5f);
+                var mc3 = ConnectPoints(new List<(RoadData, int)>
+                    { (m1, 1), (m2, 1), (m3, 1) });
+                var arms3 = ResolveMultiArms(mc3, out var hub3);
+                var mets3 = arms3.Select(g =>
+                    MultiArmMetric(mc3, g, hub3)).ToList();
+                var holder3 = BuildMultiPointHolder(mc3, false);
+                bool hubOk = holder3 != null && holder3.GetChildren()
+                    .Any(ch => ch.Name.ToString()
+                        .StartsWith("ConnectionMultiHub_"));
+                bool armMeshOk = holder3 != null &&
+                    holder3.GetChildren().Any(ch => ch.Name.ToString()
+                        .StartsWith("ConnectionMultiArm_"));
+                bool markOk = holder3 != null &&
+                    holder3.GetChildren().Any(ch => ch.Name.ToString()
+                        .Contains("Marking_Multi"));
+                Check("multi-connect-3point",
+                    mc3 != null && arms3.Count == 3 && hubOk &&
+                    armMeshOk && markOk &&
+                    mets3.All(m => m.Coverage >= 0.999f &&
+                        m.Gap <= 0.0005f && m.ElevDelta <= 0.0005f),
+                    $"arms={arms3.Count} hub={hubOk} mesh={armMeshOk} " +
+                    $"marks={markOk} covMin=" +
+                    $"{mets3.Min(m => m.Coverage):P1} gapMax=" +
+                    $"{mets3.Max(m => m.Gap):0.000}");
+                holder3?.Free();
+                // 4-point cross + 5-point star
+                var m4 = MArm("MultiD", 90, 7f);
+                var mc4 = ConnectPoints(new List<(RoadData, int)>
+                    { (m1, 1), (m2, 1), (m3, 1), (m4, 1) },
+                    pushUndo: false);
+                var arms4 = ResolveMultiArms(mc4, out var hub4);
+                Check("multi-connect-4point",
+                    mc4 != null && arms4.Count == 4 &&
+                    arms4.All(g => MultiArmMetric(mc4, g, hub4)
+                        .Coverage >= 0.999f),
+                    $"arms={arms4.Count} hubR=" +
+                    $"{MultiHubRadius(mc4, arms4, hub4):0.0}");
+                var m5 = MArm("MultiE", 210, 7f);
+                var mc5 = ConnectPoints(new List<(RoadData, int)>
+                    { (m1, 1), (m2, 1), (m3, 1), (m4, 1), (m5, 1) },
+                    pushUndo: false);
+                var arms5 = ResolveMultiArms(mc5, out var hub5);
+                Check("multi-connect-5point",
+                    mc5 != null && arms5.Count == 5 &&
+                    arms5.All(g =>
+                    {
+                        var mm = MultiArmMetric(mc5, g, hub5);
+                        return mm.Coverage >= 0.999f &&
+                               mm.Gap <= 0.0005f;
+                    }),
+                    $"arms={arms5.Count}");
+                // Per-arm customize: asymmetric flare/width + hub
+                mc3.Arms[0].LeftFlare = 20f;
+                mc3.Arms[0].RightFlare = 3f;
+                mc3.Arms[0].LeftWidthAdd = 2.5f;
+                mc3.Arms[0].RightWidthAdd = -1f;
+                mc3.Arms[1].SideMode = "LeftOnly";
+                mc3.Arms[1].LeftFlare = 18f;
+                mc3.HubRadius = 13f;
+                var g0 = arms3[0];
+                var (mhl, mhr) = MultiArmHalfWidths(mc3, g0, 1f);
+                float hubR3 = MultiHubRadius(mc3, arms3, hub3);
+                string mJson = Snapshot();
+                bool mDto = mJson.Contains("MultiPoint") &&
+                    mJson.Contains("\"HubRadius\": 13") &&
+                    mJson.Contains("\"Arms\"");
+                Restore(mJson);
+                var mBack = _connections.FirstOrDefault(c =>
+                    c.Type == "MultiPoint" && c.Arms.Count == 3);
+                Check("multi-customize-dto",
+                    mhl - mhr > 4f && Math.Abs(hubR3 - 13f) < 0.01f &&
+                    mDto && mBack != null && mBack.MultiMesh &&
+                    Math.Abs(mBack.HubRadius - 13f) < 0.01f &&
+                    mBack.Arms[0].LeftFlare == 20f &&
+                    mBack.Arms[1].SideMode == "LeftOnly",
+                    $"leftHalf={mhl:0.0} rightHalf={mhr:0.0} " +
+                    $"hubR={hubR3:0.0} dto={mDto} back={mBack != null}");
+                var multiIssues = new List<string>();
+                ValidateMultiPoints((sev, cat, msg, kind, idx,
+                    name, pos) => multiIssues.Add(sev + ": " + msg));
+                Check("multi-validator",
+                    multiIssues.Count == 0 &&
+                    McpCommands.Contains("connect_points"),
+                    string.Join(";", multiIssues));
+                string mObj = ProjectSettings.GlobalizePath(
+                    "user://selftest_multi.obj");
+                ExportObj(mObj);
+                string mObjText = System.IO.File.Exists(mObj)
+                    ? System.IO.File.ReadAllText(mObj) : "";
+                Check("multi-export",
+                    mObjText.Contains("ConnectionMultiHub_") &&
+                    mObjText.Contains("ConnectionMultiArm_"), mObj);
+                Restore(beforeM);
+                Check("multi-undo-restore",
+                    !_connections.Any(c => c.Type == "MultiPoint") &&
+                    RoadByName("MultiA") == null, "clean");
+            }
+
+            // Junction flush join (different width/material) +
+            // every road point marker visible/selectable.
+            {
+                string beforeJ = Snapshot();
+                var ja = new RoadData { Name = "JMain", Width = 14f,
+                    Surface = "Asphalt", Railing = false };
+                ja.Nodes.AddRange(new[]
+                {
+                    new Vector3(-40, 0, 600), new Vector3(0, 0, 600),
+                    new Vector3(40, 0, 600),
+                });
+                var jb = new RoadData { Name = "JSide", Width = 5f,
+                    Surface = "Concrete", Railing = false };
+                jb.Nodes.AddRange(new[]
+                {
+                    new Vector3(0, 0, 600), new Vector3(10, 0, 640),
+                });
+                _roads.Add(ja); _roads.Add(jb);
+                var jholder = new Node3D();
+                BuildJunctionPatches(jholder, ja, SampleSpline(ja.Nodes));
+                bool patch = jholder.GetChildren().Any(c =>
+                    c.Name.ToString().Contains("JunctionPatch"));
+                var gm = JunctionGapMetric(new Vector3(0, 0, 600),
+                    new List<RoadData> { ja, jb });
+                Check("junction-flush",
+                    patch && gm.Coverage >= 0.98f &&
+                    gm.ElevDelta <= 0.01f && gm.BoundaryPts >= 6,
+                    $"patch={patch} coverage={gm.Coverage:P1} " +
+                    $"elevDelta={gm.ElevDelta:0.000}m pts={gm.BoundaryPts}");
+                jholder.Free();
+                _roads.Remove(ja); _roads.Remove(jb);
+                Restore(beforeJ);
+            }
+            {
+                RebuildRoads();
+                int totalNodes = _roads.Sum(r => r.Nodes.Count);
+                int markers = _nodeMarkers.Count(m =>
+                    IsInstanceValid(m.Mi));
+                SetViewMode("Editing", announce: false);
+                var r0 = _roads.First(r => r.Nodes.Count >= 2);
+                var sp = _camera.UnprojectPosition(
+                    r0.Nodes[1] + Vector3.Up * 0.4f);
+                bool hoverInfo = TryHoverPoint(sp, out _, out var hInfo)
+                    && hInfo.Contains("node");
+                Check("points-all-visible",
+                    markers >= totalNodes && PointPickPx >= 40f &&
+                    hoverInfo,
+                    $"markers={markers}/{totalNodes} pickPx={PointPickPx} " +
+                    $"hover={hInfo}");
+                SetViewMode("Realistic", announce: false);
+            }
+
+            Check("production-version", AppVersion == "2.18.0", AppVersion);
             foreach (var (ext, fn) in new (string, System.Action<string>)[]
                 { ("unitypack", ExportUnityPack), ("unrealpack", ExportUnrealPack), ("godotpack", ExportGodotPack) })
             {
@@ -2793,6 +3119,7 @@ public partial class Main
             string sectorDir = ProjectSettings.GlobalizePath("user://selftest_sectors");
             Check("sector-export", System.IO.File.Exists(
                 System.IO.Path.Combine(sectorDir, "index.json")));
+            _streamingMode = profileStreaming; // don't rewrite profile
             SaveSettings();
             Check("settings-saved", System.IO.File.Exists(SettingsPath));
             float snapBefore = _gridSnap;

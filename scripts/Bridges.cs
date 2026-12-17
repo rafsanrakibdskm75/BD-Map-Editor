@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 // Bridge wizard + railing types + center dividers, RoadArchitect-style:
 // causeway / arch / suspension / beam bridges, W-beam / K-rail / concrete /
@@ -153,6 +154,129 @@ public partial class Main
         }
     }
 
+
+    // Continuous rail tube along EVERY sampled spline point.
+    // (Old Steel Tube stepped i += 2, connecting pts[i-1]->pts[i]
+    // and skipping pts[i]->pts[i+1] — half the rail was missing,
+    // leaving isolated bars with big gaps between posts.)
+    void AddRailTube(Node3D holder, RoadData road, List<Vector3> pts,
+        float off, float height, float radius, Material mat, string name)
+    {
+        if (pts.Count < 2) return;
+        const int sides = 8;
+        var acc = new MeshAccum();
+        var rings = new List<Vector3[]>();
+        for (int i = 0; i < pts.Count; i++)
+        {
+            var c = SideAt(pts, i, off, height, road);
+            var tan = pts[Math.Min(i + 1, pts.Count - 1)]
+                      - pts[Math.Max(i - 1, 0)];
+            tan = tan.Length() > 0.001f ? tan.Normalized() : Vector3.Forward;
+            var side = Vector3.Up.Cross(tan);
+            side = side.Length() > 0.001f ? side.Normalized() : Vector3.Right;
+            var up = tan.Cross(side).Normalized();
+            var ring = new Vector3[sides];
+            for (int k = 0; k < sides; k++)
+            {
+                float a = k / (float)sides * Mathf.Tau;
+                ring[k] = c + (side * Mathf.Cos(a) + up * Mathf.Sin(a)) * radius;
+            }
+            rings.Add(ring);
+        }
+        for (int i = 1; i < rings.Count; i++)
+            for (int k = 0; k < sides; k++)
+            {
+                int k2 = (k + 1) % sides;
+                acc.Quad(rings[i - 1][k], rings[i][k],
+                         rings[i][k2], rings[i - 1][k2]);
+            }
+        // End caps (terminals): fan to ring centre.
+        foreach (int end in new[] { 0, rings.Count - 1 })
+        {
+            var c = SideAt(pts, end, off, height, road);
+            var tan = pts[Math.Min(end + 1, pts.Count - 1)]
+                      - pts[Math.Max(end - 1, 0)];
+            var n = tan.Length() > 0.001f
+                ? tan.Normalized() * (end == 0 ? -1f : 1f) : Vector3.Forward;
+            for (int k = 0; k < sides; k++)
+            {
+                int k2 = (k + 1) % sides;
+                if (end == 0) acc.Tri(c, rings[end][k2], rings[end][k], n);
+                else acc.Tri(c, rings[end][k], rings[end][k2], n);
+            }
+        }
+        var mesh = acc.Build();
+        if (mesh != null)
+            holder.AddChild(new MeshInstance3D
+                { Name = name, Mesh = mesh, MaterialOverride = mat });
+    }
+
+    // Rail coverage metric for self-test: fraction of road length
+    // covered by consecutive rail segments + largest gap. Rail
+    // rings sit on every sampled point, so coverage ~100%.
+    (float Coverage, float MaxGap, float PostGapMax) RailingMetrics(
+        RoadData road, List<Vector3> pts, float off)
+    {
+        float roadLen = 0, railLen = 0, maxGap = 0;
+        for (int i = 1; i < pts.Count; i++)
+        {
+            roadLen += pts[i].DistanceTo(pts[i - 1]);
+            float seg = SideAt(pts, i, off, 0.95f, road)
+                .DistanceTo(SideAt(pts, i - 1, off, 0.95f, road));
+            railLen += seg;
+            maxGap = Math.Max(maxGap, seg);
+        }
+        var posts = RailingPostDistances(road, pts);
+        float postGap = 0;
+        for (int i = 1; i < posts.Count; i++)
+            postGap = Math.Max(postGap, posts[i] - posts[i - 1]);
+        return (roadLen > 0 ? Math.Min(1f, railLen / roadLen) : 0,
+                maxGap, postGap);
+    }
+
+    // Post positions by arc length (not point index), including
+    // both road ends, so spacing stays even on curves and on
+    // roads whose control nodes are unevenly spaced.
+    List<float> RailingPostDistances(RoadData road, List<Vector3> pts)
+    {
+        float spacing = _quality switch
+            { "Low" => 4f, "High" => 2.2f, _ => 3f };
+        float len = 0;
+        for (int i = 1; i < pts.Count; i++)
+            len += pts[i].DistanceTo(pts[i - 1]);
+        var list = new List<float>();
+        if (len <= 0) return list;
+        int count = Math.Max(1, (int)Math.Round(len / spacing));
+        count = Math.Min(count, 2000);
+        for (int i = 0; i <= count; i++)
+            list.Add(len * i / count);
+        return list;
+    }
+
+    Vector3 PointAtDistance(List<Vector3> pts, RoadData road,
+        float off, float height, float dist, out float yaw)
+    {
+        float acc = 0;
+        for (int i = 1; i < pts.Count; i++)
+        {
+            float seg = pts[i].DistanceTo(pts[i - 1]);
+            if (acc + seg >= dist || i == pts.Count - 1)
+            {
+                float t = seg > 0.001f
+                    ? Mathf.Clamp((dist - acc) / seg, 0f, 1f) : 0f;
+                var a = SideAt(pts, i - 1, off, height, road);
+                var b = SideAt(pts, i, off, height, road);
+                var dir = pts[i] - pts[i - 1];
+                yaw = dir.Length() > 0.001f
+                    ? Mathf.Atan2(dir.X, dir.Z) : 0f;
+                return a.Lerp(b, t);
+            }
+            acc += seg;
+        }
+        yaw = 0;
+        return SideAt(pts, pts.Count - 1, off, height, road);
+    }
+
     void BuildRailingVariant(Node3D holder, RoadData road, List<Vector3> pts)
     {
         var steel = new StandardMaterial3D { AlbedoColor = new Color(0.75f, 0.78f, 0.82f), Metallic = 0.6f, Roughness = 0.4f, CullMode = BaseMaterial3D.CullModeEnum.Disabled };
@@ -176,16 +300,20 @@ public partial class Main
                     holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off - sign * 0.18f, off + sign * 0.18f, 0.95f, 0.95f, road), MaterialOverride = concrete });
                     break;
                 case "Steel Tube":
-                    for (int i = 1; i < pts.Count; i += 2)
-                    {
-                        holder.AddChild(TubeBetween(SideAt(pts, i - 1, off, 0.95f, road), SideAt(pts, i, off, 0.95f, road), 0.055f, steel));
-                        holder.AddChild(TubeBetween(SideAt(pts, i - 1, off, 0.55f, road), SideAt(pts, i, off, 0.55f, road), 0.045f, steel));
-                    }
+                    // 3 continuous rails following every spline
+                    // sample — no skipped segments, no gaps.
+                    AddRailTube(holder, road, pts, off, 0.95f, 0.055f,
+                        steel, $"RailingRail_{sign}_{0.95f}");
+                    AddRailTube(holder, road, pts, off, 0.62f, 0.045f,
+                        steel, $"RailingRail_{sign}_{0.62f}");
+                    AddRailTube(holder, road, pts, off, 0.30f, 0.04f,
+                        steel, $"RailingRail_{sign}_{0.30f}");
                     AddRailingPosts(holder, road, pts, off, steel);
                     break;
                 case "Cable":
                     foreach (float h in new[] { 0.35f, 0.6f, 0.85f })
-                        holder.AddChild(new MeshInstance3D { Mesh = SideRibbon(pts, off, off + sign * 0.03f, h, h, road), MaterialOverride = steel });
+                        AddRailTube(holder, road, pts, off, h, 0.025f,
+                            steel, $"RailingRail_{sign}_{h}");
                     AddRailingPosts(holder, road, pts, off, steel);
                     break;
                 default: // W-Beam: two stacked bands + posts
@@ -194,25 +322,47 @@ public partial class Main
                     AddRailingPosts(holder, road, pts, off - sign * 0.12f, steel);
                     break;
             }
+            // End terminals: stouter posts closing both rail ends
+            // so rails never float past the last regular post.
+            foreach (int end in new[] { 0, pts.Count - 1 })
+            {
+                var tp = SideAt(pts, end, off, 0.48f, road);
+                var dir = pts[Math.Min(end + 1, pts.Count - 1)]
+                          - pts[Math.Max(end - 1, 0)];
+                float yaw = dir.Length() > 0.001f
+                    ? Mathf.Atan2(dir.X, dir.Z) : 0f;
+                holder.AddChild(new MeshInstance3D
+                {
+                    Name = $"RailingTerminal_{sign}_{end}",
+                    Mesh = new BoxMesh
+                        { Size = new Vector3(0.2f, 0.98f, 0.2f) },
+                    Position = tp,
+                    RotationDegrees = new Vector3(0,
+                        Mathf.RadToDeg(yaw), 0),
+                    MaterialOverride = steel,
+                });
+            }
         }
     }
 
     void AddRailingPosts(Node3D holder, RoadData road, List<Vector3> pts, float off, Material mat)
     {
-        // Post density by quality: High 2.2m spacing reads structural,
-        // Low 4m keeps instance count down on low-end PCs.
-        float spacing = _quality switch { "Low" => 4f, "High" => 2.2f, _ => 3f };
-        int posts = (int)Mathf.Clamp(RoadLength(road) / spacing, 0, 700);
-        if (posts <= 0) return;
-        var mm = new MultiMesh { TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, Mesh = new BoxMesh { Size = new Vector3(0.14f, 0.95f, 0.14f) } };
-        mm.InstanceCount = posts;
-        for (int i = 0; i < posts; i++)
+        // Arc-length spacing (High 2.2m / Med 3m / Low 4m),
+        // posts at both ends, yaw aligned to road direction,
+        // tops meeting the top rail (0.95m).
+        var dists = RailingPostDistances(road, pts);
+        if (dists.Count == 0) return;
+        var mm = new MultiMesh { TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, Mesh = new BoxMesh { Size = new Vector3(0.14f, 0.96f, 0.14f) } };
+        mm.InstanceCount = dists.Count;
+        for (int i = 0; i < dists.Count; i++)
         {
-            int idx = (int)((i + 0.5f) / posts * (pts.Count - 1));
-            var p = SideAt(pts, idx, off, 0.48f, road);
-            mm.SetInstanceTransform(i, new Transform3D(Basis.Identity, p));
+            var p = PointAtDistance(pts, road, off, 0.48f, dists[i],
+                out float yaw);
+            mm.SetInstanceTransform(i, new Transform3D(
+                new Basis(Vector3.Up, yaw), p));
         }
-        holder.AddChild(new MultiMeshInstance3D { Multimesh = mm, MaterialOverride = mat });
+        holder.AddChild(new MultiMeshInstance3D
+            { Name = "RailingPosts", Multimesh = mm, MaterialOverride = mat });
     }
 
     void BuildDivider(Node3D holder, RoadData road, List<Vector3> pts)
@@ -394,6 +544,83 @@ public partial class Main
             RotationDegrees = new Vector3(0, Mathf.RadToDeg(yaw), 0),
             MaterialOverride = dark,
         });
+    }
+
+
+    // Screenshot/demo: close road-edge view of fixed continuous
+    // railing (Md angle) or bridge railing.
+    public void ShowRailingDemo(bool bridge)
+    {
+        var road = bridge
+            ? _roads.FirstOrDefault(r => r.Bridge)
+            : _roads.FirstOrDefault(r => !r.Bridge);
+        if (road == null || road.Nodes.Count < 2) return;
+        road.Railing = true;
+        road.RailingType = "Steel Tube";
+        _currentRoad = road;
+        RebuildRoads();
+        _camTarget = road.Nodes[bridge ? road.Nodes.Count / 2 : 1]
+                     + new Vector3(0, 0.6f, 0);
+        _camDist = bridge ? 42f : 34f;
+        _camYaw = -0.85f;
+        _camPitch = -0.34f;
+        UpdateCamera();
+        SetStatus(bridge
+            ? "Bridge railing: continuous rails, no gaps."
+            : "Railing fixed: continuous rails along road edge.");
+    }
+
+
+    // Screenshot/demo: every road point visible + selected node.
+    public void ShowPointsDemo()
+    {
+        SetViewMode("Editing", announce: false);
+        var road = _roads.FirstOrDefault(r => !r.Bridge)
+                   ?? _roads.FirstOrDefault();
+        if (road == null || road.Nodes.Count < 2) return;
+        _currentRoad = road;
+        _selNodeRoad = road;
+        _selNodeIndex = Math.Min(2, road.Nodes.Count - 1);
+        RebuildRoads();
+        ApplyMarkerVisibility();
+        _camTarget = road.Nodes[_selNodeIndex] + Vector3.Up * 0.5f;
+        _camDist = 72f; _camYaw = -0.7f; _camPitch = -0.62f;
+        UpdateCamera();
+        UpdateHover(_camera.UnprojectPosition(
+            road.Nodes[_selNodeIndex] + Vector3.Up * 0.4f));
+        SetStatus("Shob road point dekha jacche - boro marker, " +
+                  "number label, hover-e name+distance, click select.");
+    }
+
+    // Screenshot/demo: two roads of different width/material
+    // joining flush (junction polygon, no black gap).
+    public void ShowJunctionDemo()
+    {
+        if (!_roads.Any(r => r.Name == "JunctionMain"))
+        {
+            var main = new RoadData { Name = "JunctionMain", Width = 14f,
+                Surface = "Asphalt", Railing = false };
+            main.Nodes.AddRange(new[]
+            {
+                new Vector3(-55, 0, 90), new Vector3(0, 0, 90),
+                new Vector3(55, 0, 90),
+            });
+            var side = new RoadData { Name = "JunctionSide", Width = 5f,
+                Surface = "Concrete", Railing = false };
+            side.Nodes.AddRange(new[]
+            {
+                new Vector3(0, 0, 90), new Vector3(9, 0, 122),
+                new Vector3(24, 0, 148),
+            });
+            _roads.Add(main); _roads.Add(side);
+            _currentRoad = main;
+        }
+        SetViewMode("Realistic", announce: false);
+        RebuildRoads();
+        _camTarget = new Vector3(0, 0.5f, 94);
+        _camDist = 52f; _camYaw = 0.55f; _camPitch = -0.78f;
+        UpdateCamera();
+        SetStatus("Junction: dui road flush join, black gap nai.");
     }
 
     void BuildBridgeWizard(Control root)

@@ -221,9 +221,17 @@ public partial class Main
             CheckTextureRef(pf.CustomTexture, pf.Name + " texture", "prefab", i, pf.Name,
                 pf.Center, Add);
             var ends = PrefabArmEnds(pf);
-            int connected = ends.Count(e =>
-                _roads.Any(r => r.Nodes.Any(n => n.DistanceTo(e) < 3f)));
-            int nearMiss = ends.Count(e =>
+            // Connected = real road approaches touch the centre
+            // (or the roundabout ring); arm ends are geometry, not
+            // connection points.
+            int connected = PrefabApproaches(pf).Count;
+            bool anyTouch = _roads.Any(r => r.Nodes.Any(n =>
+                n.DistanceTo(pf.Center) < 1.0f ||
+                (pf.Type == "Roundabout" &&
+                 Math.Abs(n.DistanceTo(pf.Center) -
+                     (pf.ArmLength * 0.55f + pf.RoadWidth / 2f)) < 14f)));
+            if (!anyTouch) connected = 0;
+            int nearMiss = anyTouch ? 0 : ends.Count(e =>
             {
                 float d = _roads.SelectMany(r => r.Nodes)
                     .Select(n => n.DistanceTo(e)).DefaultIfEmpty(9999f).Min();

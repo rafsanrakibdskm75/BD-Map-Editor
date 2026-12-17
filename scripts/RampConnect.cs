@@ -1262,6 +1262,23 @@ public partial class Main
     // 4 connection stages like the reference (geometry focus):
     // 1 ramp approaching, 2 parallel accel lane, 3 taper merging
     // into one, 4 final unified + user-style markings.
+    public void ShowRampContinuousDemo()
+    {
+        ShowMergeStage("4");
+        var conn = _connections.LastOrDefault();
+        if (conn != null)
+        {
+            conn.RightFlare = 16f; conn.LeftFlare = 5f;
+            conn.RightWidthAdd = 2f; conn.BridgeSideMode = "Both";
+            RebuildConnections();
+        }
+        _camTarget += new Vector3(-70, 0, 30);
+        _camDist = 190f; _camPitch = -0.95f;
+        UpdateCamera();
+        SetStatus("Ramp continuous: ramp+road one surface, " +
+                  "per-side flare/width customize applied.");
+    }
+
     void ShowMergeStage(string stageArg)
     {
         int stage = int.TryParse(stageArg, out var n) ? n : 1;

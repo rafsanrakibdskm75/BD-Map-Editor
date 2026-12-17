@@ -191,8 +191,11 @@ public partial class Main : Node3D
     Node3D _objectsRoot, _roadsRoot, _patchesRoot, _prefabsRoot;
     MeshInstance3D _selectionBox;
     MeshInstance3D _hoverMarker;
+    Label3D _hoverLabel;
+    readonly List<(MeshInstance3D Mi, RoadData Road, int Idx)>
+        _nodeMarkers = new();
     MeshInstance3D _gridNode;
-    public const float PointPickPx = 32f;   // screen-space point pick radius
+    public const float PointPickPx = 44f;   // screen-space point pick radius
     public const float ObjectPickPx = 64f;  // placed model/sign/trigger/water
     float ScreenDist(Vector3 world, Vector2 mouse) =>
         _camera.IsPositionBehind(world) ? 1e9f
@@ -306,6 +309,28 @@ public partial class Main : Node3D
                 CallDeferred(nameof(ShowRoadsideDemo));
             else if (arg == "--show-national")
                 CallDeferred(nameof(ShowNationalDemo));
+            else if (arg == "--show-points")
+                CallDeferred(nameof(ShowPointsDemo));
+            else if (arg == "--show-junction")
+                CallDeferred(nameof(ShowJunctionDemo));
+            else if (arg == "--show-endpoint-t")
+                CallDeferred(nameof(ShowEndpointTJunctionDemo), false);
+            else if (arg == "--show-endpoint-t-angled")
+                CallDeferred(nameof(ShowEndpointTJunctionDemo), true);
+            else if (arg == "--show-bridge-customize")
+                CallDeferred(nameof(ShowBridgeCustomizeDemo));
+            else if (arg == "--show-endpoint-bridge")
+                CallDeferred(nameof(ShowEndpointBridgeDemo));
+            else if (arg.StartsWith("--show-multi-connect="))
+                CallDeferred(nameof(ShowMultiConnectDemo),
+                    int.TryParse(arg["--show-multi-connect=".Length..],
+                        out int mcN) ? mcN : 3);
+            else if (arg == "--show-multi-customize")
+                CallDeferred(nameof(ShowMultiCustomizeDemo));
+            else if (arg == "--show-railing")
+                CallDeferred(nameof(ShowRailingDemo), false);
+            else if (arg == "--show-railing-bridge")
+                CallDeferred(nameof(ShowRailingDemo), true);
             else if (arg == "--show-bridge-detail")
                 CallDeferred(nameof(ShowBridgeDetail));
             else if (arg == "--show-sign-templates")
@@ -330,6 +355,8 @@ public partial class Main : Node3D
                 CallDeferred(nameof(ShowAccelFixedDemo));
             else if (arg == "--show-connections-panel")
                 CallDeferred(nameof(ShowConnectionsPanelDemo));
+            else if (arg == "--show-ramp-continuous")
+                CallDeferred(nameof(ShowRampContinuousDemo));
             else if (arg == "--show-ramp-connect")
                 CallDeferred(nameof(ShowRampConnectDemo));
             else if (arg == "--show-gore-chevron")
@@ -339,6 +366,28 @@ public partial class Main : Node3D
             else if (arg.StartsWith("--show-merge-stage="))
                 CallDeferred(nameof(ShowMergeStage),
                     arg["--show-merge-stage=".Length..]);
+            else if (arg.StartsWith("--load-map="))
+            {
+                string mapPath = arg["--load-map=".Length..];
+                if (System.IO.File.Exists(mapPath)) LoadMap(mapPath);
+                else GD.Print("LOAD-MAP not found: " + mapPath);
+            }
+            else if (arg.StartsWith("--cam="))
+            {
+                // --cam=x,y,z,dist[,yawDeg,pitchDeg] screenshot framing
+                var parts = arg["--cam=".Length..].Split(',');
+                var v = new float[6];
+                for (int i = 0; i < parts.Length && i < 6; i++)
+                    float.TryParse(parts[i], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out v[i]);
+                _camTarget = new Vector3(v[0], v[1], v[2]);
+                if (v[3] > 0) _camDist = v[3];
+                if (parts.Length > 4) _camYaw = Mathf.DegToRad(v[4]);
+                if (parts.Length > 5) _camPitch = Mathf.DegToRad(v[5]);
+                UpdateCamera();
+            }
+            else if (arg == "--streaming-off")
+                CallDeferred(nameof(SetStreamingMode), "Off");
             else if (arg.StartsWith("--screenshot-after="))
             {
                 string shotPath = arg["--screenshot-after=".Length..];
@@ -458,19 +507,43 @@ public partial class Main : Node3D
             Visible = false
         };
         AddChild(_hoverMarker);
+        _hoverLabel = new Label3D
+        {
+            Text = "", Visible = false, Billboard =
+                BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true, FontSize = 64, PixelSize = 0.025f,
+            Modulate = new Color(1f, 0.9f, 0.25f),
+            OutlineSize = 12,
+            OutlineModulate = new Color(0, 0, 0, 0.85f),
+        };
+        AddChild(_hoverLabel);
     }
 
     // Nearest editable point within PointPickPx of the cursor (any zoom).
-    bool TryHoverPoint(Vector2 mouse, out Vector3 best)
+    bool TryHoverPoint(Vector2 mouse, out Vector3 best) =>
+        TryHoverPoint(mouse, out best, out _);
+
+    bool TryHoverPoint(Vector2 mouse, out Vector3 best, out string info)
     {
         var found = Vector3.Zero;
+        string foundInfo = "";
         float bestD = PointPickPx;
-        void Consider(Vector3 p)
+        void Consider(Vector3 p, string label = "")
         {
             float d = ScreenDist(p, mouse);
-            if (d < bestD) { bestD = d; found = p; }
+            if (d < bestD) { bestD = d; found = p; foundInfo = label; }
         }
-        foreach (var r in _roads) { if (r.Hidden || r.Locked) continue; foreach (var n in r.Nodes) Consider(n + Vector3.Up * 0.4f); }
+        foreach (var r in _roads)
+        {
+            if (r.Hidden || r.Locked) continue;
+            float along = 0;
+            for (int i = 0; i < r.Nodes.Count; i++)
+            {
+                if (i > 0) along += r.Nodes[i].DistanceTo(r.Nodes[i - 1]);
+                Consider(r.Nodes[i] + Vector3.Up * 0.4f,
+                    $"{r.Name} node {i} ({along:0}m)");
+            }
+        }
         foreach (var pf in _prefabs)
         {
             if (pf.Hidden || pf.Locked) continue;
@@ -484,19 +557,30 @@ public partial class Main : Node3D
         foreach (var w in _waters) if (!w.Hidden && !w.Locked) Consider(w.Pos + Vector3.Up * 1f);
         foreach (var t in _terrains) if (!t.Hidden && !t.Locked) Consider(t.Center + Vector3.Up * 1f);
         best = found;
+        info = foundInfo;
         return bestD < PointPickPx;
     }
 
     void UpdateHover(Vector2 mouse)
     {
         if (_hoverMarker == null) return;
-        bool hit = TryHoverPoint(mouse, out var p);
+        bool hit = TryHoverPoint(mouse, out var p, out var info);
         _hoverMarker.Visible = hit && _viewMode != "Realistic";
+        if (_hoverLabel != null)
+            _hoverLabel.Visible = _hoverMarker.Visible && info.Length > 0;
         if (hit)
         {
             _hoverMarker.GlobalPosition = p;
-            float s = Mathf.Clamp(_camDist / 60f, 0.6f, 2.2f);
+            float s = NodeMarkerScale() * 1.35f;
             _hoverMarker.Scale = Vector3.One * s;
+            if (_hoverLabel != null)
+            {
+                _hoverLabel.Text = info;
+                _hoverLabel.GlobalPosition = p + Vector3.Up *
+                    (1.1f * NodeMarkerScale());
+                _hoverLabel.Scale = Vector3.One *
+                    Mathf.Clamp(_camDist / 60f, 0.7f, 2.4f);
+            }
         }
         Input.SetDefaultCursorShape(hit
             ? Input.CursorShape.PointingHand : Input.CursorShape.Arrow);
@@ -669,24 +753,41 @@ public partial class Main : Node3D
             BuildDrainage(holder, road, pts);
             BuildElectricPoles(holder, road, pts);
         }
-        bool active = road == _currentRoad && _itemType == "Road";
+        // EVERY road node point, all roads, screen-space size,
+        // index label — easy to see + select (Md request).
         for (int i = 0; i < road.Nodes.Count; i++)
         {
             var node = new MeshInstance3D
             {
                 Name = "EditorMarker",
                 Visible = _viewMode != "Realistic",
-                Mesh = new SphereMesh { Radius = active ? 0.75f : 0.55f, Height = active ? 1.5f : 1.1f },
+                Mesh = new SphereMesh { Radius = 0.55f, Height = 1.1f,
+                    RadialSegments = 20, Rings = 10 },
                 MaterialOverride = new StandardMaterial3D
                 {
                     ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                    AlbedoColor = i == 0 ? new Color(0.2f, 0.9f, 0.3f) : new Color(0.95f, 0.2f, 0.2f),
+                    AlbedoColor = new Color(0.25f, 0.85f, 1f),
                     NoDepthTest = true
                 },
-                Position = road.Nodes[i] + Vector3.Up * 0.4f
+                Position = road.Nodes[i] + Vector3.Up * 0.4f,
+                Scale = Vector3.One * NodeMarkerScale(),
             };
             holder.AddChild(node);
+            _nodeMarkers.Add((node, road, i));
+            holder.AddChild(new Label3D
+            {
+                Name = "EditorMarker",
+                Text = i.ToString(),
+                Visible = _viewMode != "Realistic",
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                NoDepthTest = true, FontSize = 56, PixelSize = 0.02f,
+                Modulate = Colors.White,
+                OutlineSize = 10,
+                OutlineModulate = new Color(0, 0, 0, 0.85f),
+                Position = road.Nodes[i] + Vector3.Up * 1.5f,
+            });
         }
+        UpdateNodeMarkers();
         return holder;
     }
 
@@ -1254,16 +1355,62 @@ public partial class Main : Node3D
         _ => new[] { 0f, 90f, 180f, 270f } // Cross + Roundabout
     };
 
-    List<Vector3> PrefabArmEnds(PrefabData pf)
+    // Real approach directions of roads touching this prefab.
+    // ROOT CAUSE of "road connect hoi ni" (Dhaka city map): prefab
+    // arms were drawn at fixed cardinal angles (0/90/180/270) with
+    // RotationY=0 while roads approach at arbitrary angles, so the
+    // dark prefab cross sprawled over grass and never met the roads.
+    // Arms now follow each touching road's actual approach direction
+    // and width; cardinal arms remain only for a standalone prefab
+    // with no touching roads (demo / placement preview).
+    List<(Vector3 Dir, float Width)> PrefabApproaches(PrefabData pf)
     {
-        var ends = new List<Vector3>();
+        var list = new List<(Vector3, float)>();
+        float ringOuter = pf.ArmLength * 0.55f + pf.RoadWidth / 2f;
+        foreach (var r in _roads)
+            for (int i = 0; i < r.Nodes.Count; i++)
+            {
+                float d = r.Nodes[i].DistanceTo(pf.Center);
+                bool atCentre = d < 1.0f;
+                bool atRing = pf.Type == "Roundabout" &&
+                    (i == 0 || i == r.Nodes.Count - 1) &&
+                    Math.Abs(d - ringOuter) < 14f;
+                if (!atCentre && !atRing) continue;
+                foreach (int j in new[] { i - 1, i + 1 })
+                {
+                    if (j < 0 || j >= r.Nodes.Count) continue;
+                    var dir = r.Nodes[j] - pf.Center;
+                    dir.Y = 0;
+                    if (dir.Length() < 0.01f) continue;
+                    dir = dir.Normalized();
+                    int dup = list.FindIndex(a => a.Item1.Dot(dir) > 0.92f);
+                    if (dup >= 0)
+                    {
+                        if (r.Width > list[dup].Item2)
+                            list[dup] = (list[dup].Item1, r.Width);
+                    }
+                    else list.Add((dir, r.Width));
+                }
+            }
+        if (list.Count >= 1) return list;
+        var card = new List<(Vector3, float)>();
         foreach (float a in PrefabAngles(pf.Type))
         {
             float rad = Mathf.DegToRad(a + pf.RotationY);
-            ends.Add(pf.Center + new Vector3(Mathf.Sin(rad), 0, Mathf.Cos(rad)) * pf.ArmLength);
+            card.Add((new Vector3(Mathf.Sin(rad), 0, Mathf.Cos(rad)),
+                pf.RoadWidth));
         }
-        return ends;
+        return card;
     }
+
+    float PrefabArmReach(PrefabData pf) =>
+        pf.Type == "Roundabout" ? pf.ArmLength
+            : Math.Min(pf.ArmLength, 26f);
+
+    List<Vector3> PrefabArmEnds(PrefabData pf) =>
+        PrefabApproaches(pf)
+            .Select(a => pf.Center + a.Dir * PrefabArmReach(pf))
+            .ToList();
 
     void RebuildPrefabs()
     {
@@ -1277,7 +1424,8 @@ public partial class Main : Node3D
                 Visible = ItemEditorVisible(SelPrefab(pf)) };
             _prefabsRoot.AddChild(holder);
             var pfAsphalt = SurfaceMat(pf.Surface, pf.CustomTexture, pf.TintHex, pf.TexScale, pf.RoadWidth);
-            var ends = PrefabArmEnds(pf);
+            var approaches = PrefabApproaches(pf);
+            float armReach = PrefabArmReach(pf);
             if (pf.Type == "Roundabout")
             {
                 // ring road
@@ -1294,24 +1442,31 @@ public partial class Main : Node3D
                     MaterialOverride = grass, Position = pf.Center + Vector3.Up * 0.15f
                 });
             }
-            else
+            else if (!_roads.Any(r => r.Nodes.Any(n =>
+                n.DistanceTo(pf.Center) < 1.0f)))
             {
+                // standalone prefab only: centre pad. When roads
+                // touch, the shared junction pavement (curb-return
+                // polygon) is the surface - a square pad offset
+                // from the approaches reads as a disconnected slab.
                 // center pfAsphalt pad
                 holder.AddChild(new MeshInstance3D
                 {
-                    Mesh = new BoxMesh { Size = new Vector3(pf.RoadWidth * 1.15f, 0.1f, pf.RoadWidth * 1.15f) },
+                    Mesh = new BoxMesh { Size = new Vector3(
+                        approaches.Max(a => a.Width) * 1.5f, 0.1f,
+                        approaches.Max(a => a.Width) * 1.5f) },
                     MaterialOverride = pfAsphalt, Position = pf.Center + Vector3.Up * 0.05f,
                     RotationDegrees = new Vector3(0, pf.RotationY, 0)
                 });
             }
-            foreach (var end in ends)
+            foreach (var (dir, armWidth) in approaches)
             {
+                var end = pf.Center + dir * armReach;
                 var pts = new List<Vector3> { pf.Center, end };
-                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, pf.RoadWidth, 0.055f), MaterialOverride = pfAsphalt });
-                var dir = (end - pf.Center).Normalized();
+                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, armWidth, 0.055f), MaterialOverride = pfAsphalt });
                 var side = new Vector3(-dir.Z, 0, dir.X);
-                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, 0.18f, 0.075f, -(pf.RoadWidth/2f-0.35f)), MaterialOverride = marking });
-                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, 0.18f, 0.075f, pf.RoadWidth/2f-0.35f), MaterialOverride = marking });
+                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, 0.18f, 0.075f, -(armWidth/2f-0.35f)), MaterialOverride = marking });
+                holder.AddChild(new MeshInstance3D { Mesh = RibbonMesh(pts, 0.18f, 0.075f, armWidth/2f-0.35f), MaterialOverride = marking });
                 // lane direction arrow (green cone flat)
                 holder.AddChild(new MeshInstance3D
                 {
@@ -1319,7 +1474,7 @@ public partial class Main : Node3D
                     Visible = _viewMode != "Realistic",
                     Mesh = new CylinderMesh { TopRadius = 0f, BottomRadius = 0.9f, Height = 2.4f },
                     MaterialOverride = new StandardMaterial3D { ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, AlbedoColor = new Color(0.25f,0.9f,0.35f), NoDepthTest = true },
-                    Position = pf.Center + dir * (pf.ArmLength * 0.55f) + side * (pf.RoadWidth * 0.22f) + Vector3.Up * 0.5f,
+                    Position = pf.Center + dir * (armReach * 0.55f) + side * (armWidth * 0.22f) + Vector3.Up * 0.5f,
                     RotationDegrees = new Vector3(90, Mathf.RadToDeg(Mathf.Atan2(dir.X, dir.Z)), 0)
                 });
                 // connection node
@@ -1404,19 +1559,18 @@ public partial class Main : Node3D
 
     void BuildPrefabNodeTerrain(Node3D holder, PrefabData pf, Material grass)
     {
-        var angles = PrefabAngles(pf.Type);
-        for (int i = 0; i < angles.Length; i++)
+        var approaches = PrefabApproaches(pf);
+        for (int i = 0; i < approaches.Count; i++)
         {
             float size = i < pf.NodeTerrainSize.Length ? pf.NodeTerrainSize[i] : 10f;
             if (size <= 0.1f) continue;
-            float rad = Mathf.DegToRad(angles[i] + pf.RotationY);
-            var dir = new Vector3(Mathf.Sin(rad), 0, Mathf.Cos(rad));
+            var (dir, armWidth) = approaches[i];
             var pts = new List<Vector3>
             {
-                pf.Center + dir * (pf.RoadWidth * 0.8f),
-                pf.Center + dir * pf.ArmLength
+                pf.Center + dir * (armWidth * 0.8f),
+                pf.Center + dir * PrefabArmReach(pf)
             };
-            float half = pf.RoadWidth / 2f;
+            float half = armWidth / 2f;
             foreach (int sign in new[] { -1, 1 })
                 holder.AddChild(new MeshInstance3D
                 {
@@ -1429,18 +1583,20 @@ public partial class Main : Node3D
     void BuildSemaphores(Node3D holder, PrefabData pf)
     {
         var steel = new StandardMaterial3D { AlbedoColor = new Color(0.25f, 0.25f, 0.28f), Metallic = 0.6f, Roughness = 0.5f };
-        foreach (float a in PrefabAngles(pf.Type))
+        foreach (var (dir, armWidth) in PrefabApproaches(pf))
         {
-            float rad = Mathf.DegToRad(a + pf.RotationY);
-            var dir = new Vector3(Mathf.Sin(rad), 0, Mathf.Cos(rad));
+            float a = Mathf.RadToDeg(Mathf.Atan2(dir.X, dir.Z));
             var side = new Vector3(-dir.Z, 0, dir.X);
-            var basePos = pf.Center + dir * (pf.ArmLength - 2f) + side * (pf.RoadWidth / 2f + 1f);
+            float semDist = pf.Type == "Roundabout"
+                ? pf.ArmLength * 0.55f + pf.RoadWidth / 2f + 3f
+                : Math.Min(pf.ArmLength, 26f) - 2f;
+            var basePos = pf.Center + dir * semDist + side * (armWidth / 2f + 1f);
             holder.AddChild(new MeshInstance3D
             {
                 Mesh = new CylinderMesh { TopRadius = 0.09f, BottomRadius = 0.09f, Height = 4.2f },
                 Position = basePos + Vector3.Up * 2.1f, MaterialOverride = steel
             });
-            var head = new Node3D { Position = basePos + Vector3.Up * 4.4f, RotationDegrees = new Vector3(0, a + pf.RotationY + 180, 0) };
+            var head = new Node3D { Position = basePos + Vector3.Up * 4.4f, RotationDegrees = new Vector3(0, a + 180, 0) };
             head.AddChild(new MeshInstance3D
             {
                 Mesh = new BoxMesh { Size = new Vector3(0.45f, 1.15f, 0.35f) },
@@ -1691,6 +1847,8 @@ public partial class Main : Node3D
         BuildRoadProUi(root, left);
         BuildRoadTypeUi(root, left);
         BuildConnectionsUi(root, left);
+        BuildBridgeCustomizeUi(root, left);
+        BuildMultiConnectUi(root, left);
         BuildRampConnectUi(root, left);
         RegisterGroup(_roadSideControls, left, beforeRoadSide);
         var beforePrefab = SnapshotChildren(left);
@@ -1794,8 +1952,33 @@ public partial class Main : Node3D
     void SetStatus(string text) { if (_status != null) _status.Text = text; }
 
     // ------------------------------------------------------------ camera + input
+    // Screen-space-constant node marker size (~20px at any zoom).
+    float NodeMarkerScale() =>
+        Mathf.Clamp(_camDist * 0.016f, 0.65f, 1.8f);
+
+    void UpdateNodeMarkers()
+    {
+        _nodeMarkers.RemoveAll(m => !IsInstanceValid(m.Mi));
+        float s = NodeMarkerScale();
+        foreach (var (mi, road, idx) in _nodeMarkers)
+        {
+            mi.Scale = Vector3.One * s;
+            bool selected = road == _selNodeRoad && idx == _selNodeIndex;
+            if (mi.MaterialOverride is StandardMaterial3D mat)
+                mat.AlbedoColor = selected
+                    ? new Color(1f, 0.85f, 0.1f)          // selected: yellow
+                    : idx == 0 ? new Color(0.2f, 0.95f, 0.35f)
+                    : idx == road.Nodes.Count - 1
+                        ? new Color(1f, 0.3f, 0.85f)      // end: magenta
+                    : road == _currentRoad
+                        ? new Color(1f, 0.45f, 0.15f)     // current: orange
+                        : new Color(0.25f, 0.85f, 1f);    // others: cyan
+        }
+    }
+
     void UpdateCamera()
     {
+        UpdateNodeMarkers();
         if (_camera != null)
         {
             // Phase 2: orthographic toggle keeps framing: ortho size =
@@ -2087,6 +2270,9 @@ public partial class Main : Node3D
 
     void OnLeftPress(Vector2 mouse)
     {
+        // Ctrl+click road point = add/remove from multi-connect set.
+        if (Input.IsKeyPressed(Key.Ctrl) && TryMultiPointPick(mouse))
+            return;
         if (_itemType == "Ramp Connect" && TryRampConnectPress(mouse))
             return;
         if (TryProToolPress(mouse)) return;
@@ -2266,16 +2452,34 @@ public partial class Main : Node3D
             foreach (var pf in _prefabs)
                 foreach (var end in PrefabArmEnds(pf))
                     if (p.DistanceTo(end) < 7f) { p = end; SetStatus($"Road connected to {pf.Name} node!"); }
+            RoadData snapRoad = null; int snapNode = -1;
             foreach (var other in _roads.Where(r => r != _currentRoad))
-                foreach (var n in other.Nodes)
-                    if (p.DistanceTo(n) < 7f) { p = n; SetStatus($"Road connected to {other.Name} node!"); }
-            // Auto-connect: snap onto another road's spline (not just
-            // nodes) and split that road with a junction node there.
-            if (TryNearestRoadSpline(p, _currentRoad, 7f,
+                for (int ni = 0; ni < other.Nodes.Count; ni++)
+                    if (p.DistanceTo(other.Nodes[ni]) < 7f)
+                    { snapRoad = other; snapNode = ni; p = other.Nodes[ni]; }
+            if (snapRoad == null &&
+                TryNearestRoadSpline(p, _currentRoad, 7f,
                     out var splineRoad, out int splineSeg, out var splinePt))
             {
+                // T-junction: split through road, bridge to its node.
                 p = InsertJunctionNode(splineRoad, splineSeg, splinePt);
-                SetStatus($"Road auto-connected to {splineRoad.Name} spline (T-junction node boslo)!");
+                snapRoad = splineRoad;
+                snapNode = splineRoad.Nodes.FindIndex(n =>
+                    n.DistanceTo(p) < 0.6f);
+            }
+            if (snapRoad != null && snapNode >= 0 &&
+                _currentRoad.Nodes.Count >= 1)
+            {
+                // Md rule: connect the two points with a continuous
+                // mesh instead of dropping a coincident node.
+                if (_currentRoad.Nodes[^1].DistanceTo(p) > 0.6f)
+                {
+                    ConnectEndpoints(_currentRoad,
+                        _currentRoad.Nodes.Count - 1,
+                        snapRoad, snapNode, pushUndo: false);
+                    return;
+                }
+                SetStatus($"Road connected to {snapRoad.Name} node!");
             }
             foreach (var placed in _placedAssets)
             {
@@ -2531,6 +2735,33 @@ public partial class Main : Node3D
         public float ChevronSpacing { get; set; } = 6f;
         public float ChevronWidth { get; set; } = 0.45f;
         public bool AutoMarkings { get; set; } = true;
+        // EndpointBridge (absent in old maps = off)
+        public bool BridgeMesh { get; set; }
+        public string FromRoad { get; set; } = "";
+        public string ToRoad { get; set; } = "";
+        public int FromNode { get; set; } = -1;
+        public int ToNode { get; set; } = -1;
+        public float BridgeCornerRadius { get; set; } = 10f;
+        public float LeftFlare { get; set; } = -1f;
+        public float RightFlare { get; set; } = -1f;
+        public float LeftWidthAdd { get; set; }
+        public float RightWidthAdd { get; set; }
+        public string BridgeSideMode { get; set; } = "Both";
+        public bool CrossingMarkings { get; set; } = true;
+        // MultiPoint (absent in old maps = off / auto hub)
+        public bool MultiMesh { get; set; }
+        public float HubRadius { get; set; }
+        public List<MultiArmDto> Arms { get; set; }
+    }
+    public class MultiArmDto
+    {
+        public string Road { get; set; } = "";
+        public int Node { get; set; } = -1;
+        public float LeftFlare { get; set; } = -1f;
+        public float RightFlare { get; set; } = -1f;
+        public float LeftWidthAdd { get; set; }
+        public float RightWidthAdd { get; set; }
+        public string SideMode { get; set; } = "Both";
     }
     public class LaneDto
     {
@@ -2752,7 +2983,7 @@ public partial class Main : Node3D
         foreach (var crossing in _crossings)
             dto.Crossings.Add(new CrossingDto { Pos = V(crossing.Pos), RotY = crossing.RotY, Width = crossing.Width, Length = crossing.Length, Hidden = crossing.Hidden, Locked = crossing.Locked, Layer = crossing.Layer, GroupId = crossing.GroupId });
         foreach (var c in _connections)
-            dto.Connections.Add(new ConnectionDto { Id = c.Id, Type = c.Type, MainRoad = c.MainRoad, ConnectingRoad = c.ConnectingRoad, Side = c.Side, StartDistance = c.StartDistance, LaneLength = c.LaneLength, TaperLength = c.TaperLength, MergeAngle = c.MergeAngle, LateralOffset = c.LateralOffset, LaneWidth = c.LaneWidth, GoreWidth = c.GoreWidth, GoreLength = c.GoreLength, MainLaneCount = c.MainLaneCount, RampLaneCount = c.RampLaneCount, MergeTargetLane = c.MergeTargetLane, AccelLaneWidth = c.AccelLaneWidth, ShoulderWidth = c.ShoulderWidth, MergeStart = c.MergeStart, MergeEnd = c.MergeEnd, ConnectKind = c.ConnectKind, PresetName = c.PresetName, RampWidth = c.RampWidth, RampRadius = c.RampRadius, EntryCurveLength = c.EntryCurveLength, ExitCurveLength = c.ExitCurveLength, RampGradient = c.RampGradient, RampElevation = c.RampElevation, Superelevation = c.Superelevation, SidewalkWidth = c.SidewalkWidth, AccelEnabled = c.AccelEnabled, AccelOffset = c.AccelOffset, ParallelDistance = c.ParallelDistance, GoreEnabled = c.GoreEnabled, ChevronAngle = c.ChevronAngle, ChevronSpacing = c.ChevronSpacing, ChevronWidth = c.ChevronWidth, AutoMarkings = c.AutoMarkings });
+            dto.Connections.Add(new ConnectionDto { Id = c.Id, Type = c.Type, MainRoad = c.MainRoad, ConnectingRoad = c.ConnectingRoad, Side = c.Side, StartDistance = c.StartDistance, LaneLength = c.LaneLength, TaperLength = c.TaperLength, MergeAngle = c.MergeAngle, LateralOffset = c.LateralOffset, LaneWidth = c.LaneWidth, GoreWidth = c.GoreWidth, GoreLength = c.GoreLength, MainLaneCount = c.MainLaneCount, RampLaneCount = c.RampLaneCount, MergeTargetLane = c.MergeTargetLane, AccelLaneWidth = c.AccelLaneWidth, ShoulderWidth = c.ShoulderWidth, MergeStart = c.MergeStart, MergeEnd = c.MergeEnd, ConnectKind = c.ConnectKind, PresetName = c.PresetName, RampWidth = c.RampWidth, RampRadius = c.RampRadius, EntryCurveLength = c.EntryCurveLength, ExitCurveLength = c.ExitCurveLength, RampGradient = c.RampGradient, RampElevation = c.RampElevation, Superelevation = c.Superelevation, SidewalkWidth = c.SidewalkWidth, AccelEnabled = c.AccelEnabled, AccelOffset = c.AccelOffset, ParallelDistance = c.ParallelDistance, GoreEnabled = c.GoreEnabled, ChevronAngle = c.ChevronAngle, ChevronSpacing = c.ChevronSpacing, ChevronWidth = c.ChevronWidth, AutoMarkings = c.AutoMarkings, BridgeMesh = c.BridgeMesh, FromRoad = c.FromRoad, ToRoad = c.ToRoad, FromNode = c.FromNode, ToNode = c.ToNode, BridgeCornerRadius = c.BridgeCornerRadius, LeftFlare = c.LeftFlare, RightFlare = c.RightFlare, LeftWidthAdd = c.LeftWidthAdd, RightWidthAdd = c.RightWidthAdd, BridgeSideMode = c.BridgeSideMode, CrossingMarkings = c.CrossingMarkings, MultiMesh = c.MultiMesh, HubRadius = c.HubRadius, Arms = c.Arms?.Select(a => new MultiArmDto { Road = a.Road, Node = a.Node, LeftFlare = a.LeftFlare, RightFlare = a.RightFlare, LeftWidthAdd = a.LeftWidthAdd, RightWidthAdd = a.RightWidthAdd, SideMode = a.SideMode }).ToList() });
         return JsonSerializer.Serialize(dto, new JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -2788,7 +3019,7 @@ public partial class Main : Node3D
         _currentRoad = _roads.LastOrDefault();
         _connections.Clear();
         foreach (var d in dto.Connections)
-            _connections.Add(new RoadConnection { Id = string.IsNullOrEmpty(d.Id) ? Guid.NewGuid().ToString("N")[..8] : d.Id, Type = ConnectionTypes.Contains(d.Type) ? d.Type : "Acceleration", MainRoad = d.MainRoad ?? "", ConnectingRoad = d.ConnectingRoad ?? "", Side = d.Side == "Left" ? "Left" : "Right", StartDistance = d.StartDistance, LaneLength = d.LaneLength <= 0 ? 90f : d.LaneLength, TaperLength = d.TaperLength <= 0 ? 45f : d.TaperLength, MergeAngle = d.MergeAngle, LateralOffset = d.LateralOffset, LaneWidth = d.LaneWidth <= 0 ? 3.5f : d.LaneWidth, GoreWidth = d.GoreWidth <= 0 ? 1.6f : d.GoreWidth, GoreLength = d.GoreLength, MainLaneCount = d.MainLaneCount, RampLaneCount = d.RampLaneCount <= 0 ? 1 : d.RampLaneCount, MergeTargetLane = d.MergeTargetLane, AccelLaneWidth = d.AccelLaneWidth, ShoulderWidth = d.ShoulderWidth, MergeStart = d.MergeStart, MergeEnd = d.MergeEnd, ConnectKind = d.ConnectKind ?? "", PresetName = d.PresetName ?? "", RampWidth = d.RampWidth <= 0 ? 7f : d.RampWidth, RampRadius = d.RampRadius <= 0 ? 120f : d.RampRadius, EntryCurveLength = d.EntryCurveLength, ExitCurveLength = d.ExitCurveLength, RampGradient = d.RampGradient, RampElevation = d.RampElevation, Superelevation = d.Superelevation, SidewalkWidth = d.SidewalkWidth, AccelEnabled = d.AccelEnabled, AccelOffset = d.AccelOffset, ParallelDistance = d.ParallelDistance, GoreEnabled = d.GoreEnabled, ChevronAngle = d.ChevronAngle <= 0 ? 45f : d.ChevronAngle, ChevronSpacing = d.ChevronSpacing <= 0 ? 6f : d.ChevronSpacing, ChevronWidth = d.ChevronWidth <= 0 ? 0.45f : d.ChevronWidth, AutoMarkings = d.AutoMarkings });
+            _connections.Add(new RoadConnection { Id = string.IsNullOrEmpty(d.Id) ? Guid.NewGuid().ToString("N")[..8] : d.Id, Type = ConnectionTypes.Contains(d.Type) ? d.Type : "Acceleration", MainRoad = d.MainRoad ?? "", ConnectingRoad = d.ConnectingRoad ?? "", Side = d.Side == "Left" ? "Left" : "Right", StartDistance = d.StartDistance, LaneLength = d.LaneLength <= 0 ? 90f : d.LaneLength, TaperLength = d.TaperLength <= 0 ? 45f : d.TaperLength, MergeAngle = d.MergeAngle, LateralOffset = d.LateralOffset, LaneWidth = d.LaneWidth <= 0 ? 3.5f : d.LaneWidth, GoreWidth = d.GoreWidth <= 0 ? 1.6f : d.GoreWidth, GoreLength = d.GoreLength, MainLaneCount = d.MainLaneCount, RampLaneCount = d.RampLaneCount <= 0 ? 1 : d.RampLaneCount, MergeTargetLane = d.MergeTargetLane, AccelLaneWidth = d.AccelLaneWidth, ShoulderWidth = d.ShoulderWidth, MergeStart = d.MergeStart, MergeEnd = d.MergeEnd, ConnectKind = d.ConnectKind ?? "", PresetName = d.PresetName ?? "", RampWidth = d.RampWidth <= 0 ? 7f : d.RampWidth, RampRadius = d.RampRadius <= 0 ? 120f : d.RampRadius, EntryCurveLength = d.EntryCurveLength, ExitCurveLength = d.ExitCurveLength, RampGradient = d.RampGradient, RampElevation = d.RampElevation, Superelevation = d.Superelevation, SidewalkWidth = d.SidewalkWidth, AccelEnabled = d.AccelEnabled, AccelOffset = d.AccelOffset, ParallelDistance = d.ParallelDistance, GoreEnabled = d.GoreEnabled, ChevronAngle = d.ChevronAngle <= 0 ? 45f : d.ChevronAngle, ChevronSpacing = d.ChevronSpacing <= 0 ? 6f : d.ChevronSpacing, ChevronWidth = d.ChevronWidth <= 0 ? 0.45f : d.ChevronWidth, AutoMarkings = d.AutoMarkings, BridgeMesh = d.BridgeMesh || d.Type == "EndpointBridge", FromRoad = d.FromRoad ?? "", ToRoad = d.ToRoad ?? "", FromNode = d.FromNode, ToNode = d.ToNode, BridgeCornerRadius = d.BridgeCornerRadius <= 0 ? 10f : d.BridgeCornerRadius, LeftFlare = d.LeftFlare, RightFlare = d.RightFlare, LeftWidthAdd = d.LeftWidthAdd, RightWidthAdd = d.RightWidthAdd, BridgeSideMode = string.IsNullOrEmpty(d.BridgeSideMode) ? "Both" : d.BridgeSideMode, CrossingMarkings = d.CrossingMarkings, MultiMesh = d.MultiMesh || d.Type == "MultiPoint", HubRadius = d.HubRadius, Arms = d.Arms?.Select(a => new MultiArm { Road = a.Road ?? "", Node = a.Node, LeftFlare = a.LeftFlare, RightFlare = a.RightFlare, LeftWidthAdd = a.LeftWidthAdd, RightWidthAdd = a.RightWidthAdd, SideMode = string.IsNullOrEmpty(a.SideMode) ? "Both" : a.SideMode }).ToList() ?? new List<MultiArm>() });
         RebuildRoads();
         RebuildConnections();
         _patches.Clear();

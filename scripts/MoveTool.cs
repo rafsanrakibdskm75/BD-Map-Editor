@@ -150,6 +150,7 @@ public partial class Main
                 {
                     ClearSelections();
                     _currentRoad = r; _selNodeRoad = r; _selNodeIndex = idx;
+                    UpdateNodeMarkers();
                     AttachGizmo(() => r.Nodes[idx],
                         p => { r.Nodes[idx] = p; RebuildRoadOnly(r); },
                         $"{r.Name} node {idx}");

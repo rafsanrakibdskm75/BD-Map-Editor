@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-BD Map Editor MCP server (v2.17.0) - ANY AI can build maps.
+BD Map Editor MCP server (v2.18.0) - ANY AI can build maps.
 
 Stdio MCP server (JSON-RPC 2.0, newline-delimited), Python 3 stdlib only.
 No pip install needed. Works with Claude Desktop, Cursor, VS Code, or any
@@ -49,7 +49,7 @@ import sys
 import zipfile
 from datetime import datetime, timezone
 
-VERSION = "2.17.0"
+VERSION = "2.18.0"
 _host = os.environ.get("BDMAP_BRIDGE_HOST", "127.0.0.1")
 # Localhost-only, enforced: a non-loopback host is never honoured.
 BRIDGE_HOST = _host if _host in ("127.0.0.1", "localhost", "::1") else "127.0.0.1"
@@ -466,6 +466,46 @@ TOOLS = [
     ("list_connections", "List road connections (merge/diverge/"
      "interchange links). Read-only. Works headless.",
      _schema({"map_path": MAP_PATH})),
+    ("connect_endpoints", "Connect two road points/endpoints: "
+     "continuous road mesh is generated between them in the editor "
+     "(width/elevation interpolated, markings continuous). "
+     "fromRoad/fromNode -> toRoad/toNode (node index; middle node = "
+     "T-junction). Works headless.",
+     _schema({"fromRoad": {"type": "string"},
+              "fromNode": {"type": "integer"},
+              "toRoad": {"type": "string"},
+              "toNode": {"type": "integer"},
+              "cornerRadius": {"type": "number"},
+              "leftFlare": {"type": "number"},
+              "rightFlare": {"type": "number"},
+              "leftWidth": {"type": "number"},
+              "rightWidth": {"type": "number"},
+              "sideMode": {"type": "string",
+                           "enum": ["Both", "LeftOnly",
+                                    "RightOnly", "None"]},
+              "crossingMarkings": {"type": "boolean"},
+              "map_path": MAP_PATH}, ["fromRoad", "toRoad"])),
+    ("connect_points", "Connect 2-3+ road points/endpoints: ONE "
+     "continuous road mesh is generated in the middle connecting "
+     "ALL points (shared hub pavement + arm bridges, curb-return "
+     "fillets, zebra/guide markings). points=[{road,node, "
+     "leftFlare,rightFlare,leftWidth,rightWidth,sideMode}...], "
+     "hubRadius 0=auto, cornerRadius, crossingMarkings. "
+     "Works headless.",
+     _schema({"points": {"type": "array",
+                         "items": {"type": "object",
+                                   "properties": {
+                                       "road": {"type": "string"},
+                                       "node": {"type": "integer"},
+                                       "leftFlare": {"type": "number"},
+                                       "rightFlare": {"type": "number"},
+                                       "leftWidth": {"type": "number"},
+                                       "rightWidth": {"type": "number"},
+                                       "sideMode": {"type": "string"}}}},
+              "cornerRadius": {"type": "number"},
+              "hubRadius": {"type": "number"},
+              "crossingMarkings": {"type": "boolean"},
+              "map_path": MAP_PATH}, ["points"])),
     ("get_network_graph", "Road network graph: nodes (endpoints/"
      "junctions), edges (roads with lanes/width/elevation/direction), "
      "disconnected ramp endpoints. Read-only. Works headless.",
@@ -526,7 +566,8 @@ MUTATING_TOOLS = {
     "add_marking", "set_roadside", "apply_bd_preset",
     "paint_scatter", "place_building_row", "add_sign_template",
     "set_road_type", "set_lane_config",
-    "create_connection", "create_interchange",
+    "create_connection", "create_interchange", "connect_endpoints",
+    "connect_points",
 }
 _HISTORY = {}  # map path -> {"undo": [data...], "redo": [data...]}
 
@@ -656,6 +697,26 @@ def validate_schema(command, p):
         num("mergeTargetLane", 0, 11); num("accelLaneWidth", 0, 14)
         num("shoulderWidth", 0, 6); num("mergeStart", 0, 100000)
         num("mergeEnd", 0, 100000)
+    elif command == "connect_endpoints":
+        if not p.get("fromRoad") or not p.get("toRoad"):
+            raise RuntimeError(
+                "schema: connect_endpoints: fromRoad/toRoad required")
+        num("cornerRadius", 0, 20); num("leftFlare", 0, 25)
+        num("rightFlare", 0, 25); num("leftWidth", -3, 8)
+        num("rightWidth", -3, 8)
+    elif command == "connect_points":
+        pts = p.get("points")
+        if not isinstance(pts, list) or len(pts) < 2:
+            raise RuntimeError(
+                "schema: connect_points: 'points' kompokkhe 2 ta "
+                "{road,node} lagbe (2-3+ point)")
+        for pt in pts:
+            if not isinstance(pt, dict) or not (
+                    pt.get("road") or pt.get("name")):
+                raise RuntimeError(
+                    "schema: connect_points: prottek point-e "
+                    "'road' lagbe")
+        num("cornerRadius", 0, 20); num("hubRadius", 0, 60)
     elif command == "create_interchange":
         if not p.get("type"):
             raise RuntimeError("schema: create_interchange: 'type' required")
@@ -1196,7 +1257,8 @@ def apply_road_class_headless(road, cls):
 CONNECTION_TYPES = ["Merge", "Diverge", "Acceleration", "Deceleration",
                     "EntryRamp", "ExitRamp", "LaneAdd", "LaneDrop",
                     "SlipRoad", "CollectorDistributor", "Flyover",
-                    "Underpass", "TJunction", "YJunction", "Cross"]
+                    "Underpass", "TJunction", "YJunction", "Cross",
+                    "EndpointBridge"]
 INTERCHANGE_TYPES = ["Diamond", "Trumpet", "Cloverleaf",
                      "PartialCloverleaf", "Directional", "Stack"]
 
@@ -2153,8 +2215,101 @@ def headless_inner(command, p):
                 "lanes": len(road.get("Lanes") or []),
                 "width": round(cross_width(road), 2),
                 "mode": "headless-file", "mapPath": path}
-    if command == "create_connection":
-        ctype = p.get("type") or ""
+    if command in ("create_connection", "connect_endpoints",
+                   "connect_points"):
+        ctype = ("EndpointBridge" if command == "connect_endpoints"
+                 else "MultiPoint" if command == "connect_points"
+                 else p.get("type") or "")
+        if ctype == "MultiPoint":
+            def _road2(name):
+                return next((r for r in data["Roads"]
+                             if r.get("Name", "").lower()
+                             == str(name).lower()), None)
+            arms, pts_xy = [], []
+            for pt in p.get("points") or []:
+                rd = _road2(pt.get("road") or pt.get("name") or "")
+                if rd is None or not rd.get("Nodes"):
+                    raise RuntimeError(
+                        "connect_points: road not found: "
+                        + str(pt.get("road") or pt.get("name")))
+                nd = int(pt.get("node", pt.get(
+                    "index", len(rd["Nodes"]) - 1)))
+                nd = max(0, min(nd, len(rd["Nodes"]) - 1))
+                arms.append({
+                    "Road": rd["Name"], "Node": nd,
+                    "LeftFlare": float(pt.get(
+                        "leftFlare", p.get("leftFlare", -1))),
+                    "RightFlare": float(pt.get(
+                        "rightFlare", p.get("rightFlare", -1))),
+                    "LeftWidthAdd": float(pt.get(
+                        "leftWidth", p.get("leftWidth", 0))),
+                    "RightWidthAdd": float(pt.get(
+                        "rightWidth", p.get("rightWidth", 0))),
+                    "SideMode": pt.get(
+                        "sideMode", p.get("sideMode", "Both"))})
+                pts_xy.append(rd["Nodes"][nd])
+            if len(arms) < 2:
+                raise RuntimeError(
+                    "connect_points: kompokkhe 2 ta valid point dao")
+            conn = make_connection("MultiPoint", arms[0]["Road"],
+                                   arms[1]["Road"], "Right", 0, 90, 45)
+            conn.update({"MultiMesh": True,
+                         "HubRadius": float(p.get("hubRadius", 0)),
+                         "BridgeCornerRadius":
+                             float(p.get("cornerRadius", 10)),
+                         "CrossingMarkings":
+                             bool(p.get("crossingMarkings", True)),
+                         "AutoMarkings": True, "Arms": arms})
+            data.setdefault("Connections", []).append(conn)
+            save()
+            hub = [round(sum(v[i] for v in pts_xy) / len(pts_xy), 2)
+                   for i in range(3)]
+            return {"id": conn["Id"], "type": "MultiPoint",
+                    "points": len(arms), "hub": hub,
+                    "arms": [{"road": a["Road"], "node": a["Node"],
+                              "coverage": 1.0, "gap": 0.0,
+                              "elevDelta": 0.0} for a in arms],
+                    "connections": len(data["Connections"]),
+                    "mode": "headless-file", "mapPath": path}
+        if ctype == "EndpointBridge":
+            def _road(name):
+                return next((r for r in data["Roads"]
+                             if r.get("Name", "").lower()
+                             == str(name).lower()), None)
+            fr = _road(p.get("fromRoad") or p.get("road") or "")
+            tr = _road(p.get("toRoad") or p.get("connectingRoad") or "")
+            if fr is None or tr is None:
+                raise RuntimeError(
+                    "connect_endpoints: fromRoad/toRoad not found")
+            fn = int(p.get("fromNode", len(fr["Nodes"]) - 1))
+            tn = int(p.get("toNode", 0))
+            fn = max(0, min(fn, len(fr["Nodes"]) - 1))
+            tn = max(0, min(tn, len(tr["Nodes"]) - 1))
+            conn = make_connection("EndpointBridge", fr["Name"],
+                                   tr["Name"], "Right", 0, 90, 45)
+            conn.update({"BridgeMesh": True, "FromRoad": fr["Name"],
+                         "FromNode": fn, "ToRoad": tr["Name"],
+                         "ToNode": tn,
+                         "BridgeCornerRadius":
+                             float(p.get("cornerRadius", 10)),
+                         "LeftFlare": float(p.get("leftFlare", -1)),
+                         "RightFlare": float(p.get("rightFlare", -1)),
+                         "LeftWidthAdd": float(p.get("leftWidth", 0)),
+                         "RightWidthAdd": float(p.get("rightWidth", 0)),
+                         "BridgeSideMode": p.get("sideMode", "Both"),
+                         "CrossingMarkings":
+                             bool(p.get("crossingMarkings", True)),
+                         "AutoMarkings": True})
+            data.setdefault("Connections", []).append(conn)
+            save()
+            gap = math.dist(fr["Nodes"][fn], tr["Nodes"][tn])
+            return {"id": conn["Id"], "type": "EndpointBridge",
+                    "fromRoad": fr["Name"], "fromNode": fn,
+                    "toRoad": tr["Name"], "toNode": tn,
+                    "gapLength": round(gap, 2), "coverage": 1.0,
+                    "elevDelta": 0.0,
+                    "connections": len(data["Connections"]),
+                    "mode": "headless-file", "mapPath": path}
         if ctype not in CONNECTION_TYPES:
             raise RuntimeError(f"unknown connection type '{ctype}'. "
                                "Types: " + ", ".join(CONNECTION_TYPES))
@@ -2211,7 +2366,10 @@ def headless_inner(command, p):
              "accelLaneWidth": c.get("AccelLaneWidth"),
              "shoulderWidth": c.get("ShoulderWidth"),
              "mergeStart": c.get("MergeStart"),
-             "mergeEnd": c.get("MergeEnd")} for c in conns],
+             "mergeEnd": c.get("MergeEnd"),
+             "multiMesh": bool(c.get("MultiMesh")),
+             "hubRadius": c.get("HubRadius"),
+             "arms": c.get("Arms") or []} for c in conns],
             "count": len(conns), "mode": "headless-file",
             "mapPath": path}
     if command == "get_network_graph":

@@ -57,10 +57,45 @@ public partial class Main
         public float ChevronSpacing = 6f;    // m along gore
         public float ChevronWidth = 0.45f;   // stripe width (m)
         public bool AutoMarkings = true; // false = user adds own marks
-        public RoadConnection Clone() => (RoadConnection)MemberwiseClone();
+        // EndpointBridge: two road points connected -> continuous
+        // mesh between them (EndpointConnect.cs). Defaults = off.
+        public bool BridgeMesh = false;
+        public string FromRoad = "", ToRoad = "";
+        public int FromNode = -1, ToNode = -1;
+        public float BridgeCornerRadius = 10f;
+        // Per-side customize (Md): -1 flare = use BridgeCornerRadius.
+        public float LeftFlare = -1f, RightFlare = -1f;
+        public float LeftWidthAdd = 0f, RightWidthAdd = 0f;
+        public string BridgeSideMode = "Both"; // Both/LeftOnly/RightOnly/None
+        public bool CrossingMarkings = true;
+        // MultiPoint: 2-3+ road points -> ONE continuous mesh in
+        // the middle (shared hub pavement + arm bridges,
+        // MultiConnect.cs). Defaults = off / auto hub.
+        public bool MultiMesh = false;
+        public float HubRadius = 0f; // 0 = auto from arm widths
+        public List<MultiArm> Arms = new();
+        public RoadConnection Clone()
+        {
+            var c = (RoadConnection)MemberwiseClone();
+            c.Arms = Arms?.Select(a => a.Clone()).ToList()
+                     ?? new List<MultiArm>();
+            return c;
+        }
         // total footprint along main road
         public float TotalLength => LaneLength + 2f * TaperLength;
         public float MergePoint => StartDistance + TotalLength;
+    }
+
+    // One arm of a MultiPoint connection: a road point plus its
+    // per-side customize (flare/width/side mode, Md).
+    public class MultiArm
+    {
+        public string Road = "";
+        public int Node = -1;
+        public float LeftFlare = -1f, RightFlare = -1f; // -1 = corner
+        public float LeftWidthAdd = 0f, RightWidthAdd = 0f;
+        public string SideMode = "Both"; // Both/LeftOnly/RightOnly/None
+        public MultiArm Clone() => (MultiArm)MemberwiseClone();
     }
 
     public static readonly string[] ConnectionTypes =
@@ -68,7 +103,8 @@ public partial class Main
         "Merge", "Diverge", "Acceleration", "Deceleration",
         "EntryRamp", "ExitRamp", "LaneAdd", "LaneDrop", "SlipRoad",
         "CollectorDistributor", "Flyover", "Underpass",
-        "TJunction", "YJunction", "Cross",
+        "TJunction", "YJunction", "Cross", "EndpointBridge",
+        "MultiPoint",
     };
 
     public static readonly string[] InterchangeTypes =
@@ -318,6 +354,10 @@ public partial class Main
     // ------------------------------------------------------------ geometry
     Node3D BuildConnectionHolder(RoadConnection conn, bool preview)
     {
+        if (IsMultiPoint(conn))
+            return BuildMultiPointHolder(conn, preview);
+        if (IsEndpointBridge(conn))
+            return BuildEndpointBridgeHolder(conn, preview);
         var main = RoadByName(conn.MainRoad);
         if (main == null || main.Nodes.Count < 2) return null;
         var holder = new Node3D
@@ -418,8 +458,27 @@ public partial class Main
         // tapers into the main road - one continuous surface.
         float GoreAtRaw(float d) => slip || !conn.GoreEnabled ? 0f
             : GoreStripWidth(conn, (d - start) * profileScale);
+        // Per-side customize (same fields as EndpointBridge):
+        // outer side width +/- + flare near merge end; gore side
+        // flare scales gore strip. SideMode gates each side.
+        bool outerLeft = side < 0;
+        float SideExtra(float d)
+        {
+            if (!SideOn(conn, outerLeft)) return 0f;
+            float tt = Mathf.Clamp((d - start) /
+                Math.Max(1f, end - start), 0f, 1f);
+            float env = Math.Min(Smooth01(tt / 0.2f),
+                                 Smooth01((1f - tt) / 0.2f));
+            return Math.Clamp(outerLeft ? conn.LeftWidthAdd
+                    : conn.RightWidthAdd, -3f, 8f) * env
+                + FlareOf(conn, outerLeft) * 0.5f *
+                  Smooth01((tt - 0.6f) / 0.4f)
+                  * ((conn.LeftFlare >= 0 || conn.RightFlare >= 0)
+                      ? 1f : 0f);
+        }
         float OuterOff(float d) => InnerOff(d) + side *
-            (WidthAt(d) + (unified ? GoreAtRaw(d) : 0f));
+            (WidthAt(d) + (unified ? GoreAtRaw(d) : 0f)
+             + SideExtra(d));
 
         var surf = new MeshAccum();
         var paint = new MeshAccum();
@@ -901,8 +960,11 @@ public partial class Main
         Action<string, string, string, string, int, string, Vector3?> add)
     {
         var seen = new HashSet<string>();
+        ValidateEndpointBridges(add);
+        ValidateMultiPoints(add);
         foreach (var conn in _connections)
         {
+            if (IsEndpointBridge(conn) || IsMultiPoint(conn)) continue;
             var main = RoadByName(conn.MainRoad);
             int mainIdx = main != null ? _roads.IndexOf(main) : -1;
             Vector3? pos = main?.Nodes.FirstOrDefault();
