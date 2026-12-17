@@ -280,6 +280,85 @@ public partial class Main
                 && parseNoZip && noZip == "" && noZipCount == 1
                 && parseDraft && draftCount == 0,
                 $"empty={relEmpty} zip={relVer} draft={draftCount}");
+            // Built-in update server (update.json) fixtures:
+            // newer detected, same = up-to-date, bad/empty = fallback.
+            bool srvNew = TryParseUpdateJson(
+                "{\"version\":\"2.19.0\",\"download_url\":\"https://example.com/update/download.php?f=x.zip\",\"notes\":\"new\",\"sha256\":\"ABC123\"}",
+                "https://example.com/update",
+                out string srvVer, out _, out string srvZip, out string srvSha);
+            bool srvSame = TryParseUpdateJson(
+                "{\"version\":\"" + AppVersion + "\",\"download_url\":\"download.php?f=x.zip\",\"notes\":\"\"}",
+                "example.com/update/",
+                out string sameVer, out _, out string sameZip, out _);
+            bool srvBad = TryParseUpdateJson("not json", "https://example.com",
+                out _, out _, out _, out _);
+            bool srvEmpty = TryParseUpdateJson(
+                "{\"version\":\"\",\"download_url\":\"\"}", "https://example.com",
+                out _, out _, out _, out _);
+            Check("update-server-newer", srvNew && IsNewer(srvVer, AppVersion)
+                && srvZip.EndsWith("x.zip") && srvSha == "abc123",
+                $"{srvVer} vs {AppVersion}");
+            Check("update-server-uptodate", srvSame && !IsNewer(sameVer, AppVersion)
+                && sameZip == "https://example.com/update/download.php?f=x.zip",
+                sameZip);
+            Check("update-server-fallback", !srvBad && !srvEmpty
+                && NormalizeUpdateServerUrl("") == ""
+                && UpdateJsonUrl("example.com/update/")
+                    == "https://example.com/update/update.json"
+                && UpdateJsonUrl("https://example.com/update/update.json")
+                    == "https://example.com/update/update.json",
+                "bad/empty -> GitHub fallback");
+            // Built-in update server: address is obfuscated in code;
+            // verify by length + SHA256 only (never plain in tests).
+            string hiddenBase = BuiltInUpdateBase();
+            string hiddenSha;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                hiddenSha = Convert.ToHexString(sha.ComputeHash(
+                    System.Text.Encoding.UTF8.GetBytes(hiddenBase)))
+                    .ToLowerInvariant();
+            string scrubbed = ScrubHidden(
+                "see " + hiddenBase + "/update.json and " +
+                new Uri(hiddenBase).Host + " end");
+            Check("update-hidden-server",
+                hiddenBase.Length == 24 && hiddenBase.StartsWith("https://")
+                && hiddenSha == "6ce2e91f1be6844fd00175f933755e45922fe603cdd00fdcd43c88702302b38b"
+                && UpdateJsonUrl(hiddenBase) == hiddenBase + "/update.json"
+                && !scrubbed.Contains(new Uri(hiddenBase).Host)
+                && !scrubbed.Contains("https://"),
+                $"len={hiddenBase.Length} sha={hiddenSha[..8]}");
+            // Bot-check solver: known AES-128-CBC vector.
+            string challengeHtml =
+                "<script src=\"aes.js\"></script><script>" +
+                "var a=toNumbers(\"f655ba9d09a112d4968c63579db590b4\")," +
+                "b=toNumbers(\"98344c2eee86c3994890592585b49f80\")," +
+                "c=toNumbers(\"03e946cb3d2648f1117b6839e479a83a\");" +
+                "document.cookie=\"__test=\"+toHex(slowAES.decrypt(c,2,a,b));" +
+                "</script>";
+            bool solved = TrySolveBotChallenge(challengeHtml, out string botCookie);
+            bool rejected = !TrySolveBotChallenge("<html>hello</html>", out _)
+                && !TrySolveBotChallenge(
+                    "toNumbers(\"00\") toNumbers(\"11\")", out _);
+            Check("update-bot-challenge", solved
+                && botCookie == "__test=a4ab21be42c5ca6d5fd36f5acf1e2be0"
+                && LooksLikeBotChallenge(challengeHtml) && rejected,
+                botCookie);
+            // Update dialog as users see it: version + notes +
+            // Download & Install, no address / external-site button.
+            ShowUpdateDialogDemo();
+            var dlgButtons = _updatePanel.GetChildren()
+                .OfType<Button>().Select(b => b.Text).ToList();
+            Check("update-dialog-hidden",
+                _updatePanel.Visible
+                && _updateTitle.Text.Contains("2.19.0")
+                && !_updateTitle.Text.Contains("http")
+                && !_updateNotes.Text.Contains("http")
+                && !_updateProgress.Text.Contains("http")
+                && dlgButtons.Contains("Download & Install")
+                && dlgButtons.Contains("Rollback to Previous Version")
+                && !dlgButtons.Any(t => t.Contains("GitHub")
+                    || t.Contains("http")),
+                string.Join("|", dlgButtons));
+            _updatePanel.Visible = false;
             Check("ra-default-models", _assetDefs.Count >= 30
                 && _assetDefs.Count(d => d.Name.StartsWith("ra_")) >= 30,
                 $"library={_assetDefs.Count} ra={_assetDefs.Count(d => d.Name.StartsWith("ra_"))}");
@@ -440,7 +519,7 @@ public partial class Main
             string mcpBad = DispatchMcpCommand(
                 "{\"command\":\"place_model\",\"params\":{\"asset\":\"no_such_model\",\"pos\":[0,0,0]}}");
             Check("mcp-place-list-info", mcpPlace.Contains("\"ok\":true")
-                && mcpList.Contains("McpRoad") && mcpInfo.Contains("\"version\":\"2.18.0\"")
+                && mcpList.Contains("McpRoad") && mcpInfo.Contains("\"version\":\"2.18.1\"")
                 && mcpBad.Contains("\"ok\":false"), mcpPlace);
             string mcpHw = DispatchMcpCommand(
                 "{\"command\":\"generate_highway\",\"params\":{\"from\":[0,0,600],\"to\":[5000,0,600],\"name\":\"McpHighway\"}}");
@@ -3082,7 +3161,7 @@ public partial class Main
                 SetViewMode("Realistic", announce: false);
             }
 
-            Check("production-version", AppVersion == "2.18.0", AppVersion);
+            Check("production-version", AppVersion == "2.18.1", AppVersion);
             foreach (var (ext, fn) in new (string, System.Action<string>)[]
                 { ("unitypack", ExportUnityPack), ("unrealpack", ExportUnrealPack), ("godotpack", ExportGodotPack) })
             {
@@ -3119,6 +3198,148 @@ public partial class Main
             string sectorDir = ProjectSettings.GlobalizePath("user://selftest_sectors");
             Check("sector-export", System.IO.File.Exists(
                 System.IO.Path.Combine(sectorDir, "index.json")));
+            // File > Import .bdmap (replace) + merge into current +
+            // drag-drop wiring. Uses the real dhaka-city.bdmap.
+            {
+                Check("file-menu-import-items",
+                    _menuActions.ContainsKey("File|Import .bdmap...") &&
+                    _menuActions.ContainsKey(
+                        "File|Import Map (merge into current)...") &&
+                    _importBdmapDialog != null &&
+                    _importMergeDialog != null &&
+                    _bdmapDropConnected,
+                    $"drop={_bdmapDropConnected}");
+                string dhakaPath = FindDhakaCityMapPath();
+                MapDto dhakaDto = null;
+                bool haveDhaka = dhakaPath != "" &&
+                    TryReadImportedDto(dhakaPath, out dhakaDto,
+                        out string dhakaErr);
+                Check("import-dhaka-city-found", haveDhaka,
+                    haveDhaka ? dhakaPath : "dhaka-city.bdmap not found");
+                if (haveDhaka)
+                {
+                    string beforeImport = Snapshot();
+                    bool imported = ImportBdmapFile(dhakaPath,
+                        showError: false);
+                    Check("import-bdmap-replace",
+                        imported &&
+                        _roads.Count == dhakaDto.Roads.Count &&
+                        _prefabs.Count == dhakaDto.Prefabs.Count &&
+                        _placedAssets.Count ==
+                            dhakaDto.PlacedAssets.Count &&
+                        _signs.Count == dhakaDto.Signs.Count &&
+                        _recentFiles.Contains(dhakaPath) && !_dirty,
+                        $"roads={_roads.Count}/{dhakaDto.Roads.Count} " +
+                        $"prefabs={_prefabs.Count} " +
+                        $"placed={_placedAssets.Count} " +
+                        $"signs={_signs.Count} recent=" +
+                        $"{_recentFiles.Contains(dhakaPath)}");
+                    float maxXBefore = _roads
+                        .SelectMany(r => r.Nodes).Max(n => n.X);
+                    int defsBefore = _assetDefs.Count;
+                    bool mergedImport = MergeBdmapFile(dhakaPath,
+                        new Vector2(5000, 0), renameConflicts: true,
+                        showError: false);
+                    float maxXAfter = _roads
+                        .SelectMany(r => r.Nodes).Max(n => n.X);
+                    bool uniqueRoads = _roads
+                        .Select(r => r.Name)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Count() == _roads.Count;
+                    Check("import-bdmap-merge",
+                        mergedImport &&
+                        _roads.Count == dhakaDto.Roads.Count * 2 &&
+                        _prefabs.Count == dhakaDto.Prefabs.Count * 2 &&
+                        _placedAssets.Count ==
+                            dhakaDto.PlacedAssets.Count * 2 &&
+                        _connections.Count ==
+                            dhakaDto.Connections.Count * 2 &&
+                        uniqueRoads &&
+                        _assetDefs.Count <=
+                            defsBefore + dhakaDto.AssetDefs.Count &&
+                        maxXAfter > maxXBefore + 4000f && _dirty,
+                        $"roads={_roads.Count} prefabs={_prefabs.Count} " +
+                        $"placed={_placedAssets.Count} " +
+                        $"connections={_connections.Count} " +
+                        $"uniqueRoads={uniqueRoads} " +
+                        $"defs={_assetDefs.Count} (was {defsBefore}) " +
+                        $"maxX {maxXBefore:0}->{maxXAfter:0}");
+                    string badPath = ProjectSettings.GlobalizePath(
+                        "user://selftest_bad.bdmap");
+                    System.IO.File.WriteAllText(badPath,
+                        "this is not a bdmap {{{");
+                    int roadsBeforeBad = _roads.Count;
+                    bool badImported = ImportBdmapFile(badPath,
+                        showError: false);
+                    Check("import-bdmap-invalid-rejected",
+                        !badImported && _roads.Count == roadsBeforeBad,
+                        $"roads={_roads.Count}");
+                    Restore(beforeImport);
+                }
+            }
+            // v2.18.1 debugging audit: every menu item wired, every
+            // local-disk maps/*.bdmap imports, dirty warning + drop.
+            {
+                int popupItems = 0;
+                foreach (var popup in _topMenus.Values)
+                    for (int i = 0; i < popup.ItemCount; i++)
+                        if (!popup.IsItemSeparator(i)) popupItems++;
+                Check("menu-actions-all-wired",
+                    popupItems == _menuActions.Count &&
+                    _menuActions.Values.All(a => a != null),
+                    $"items={popupItems} actions={_menuActions.Count}");
+                string mapsDir = FindLocalMapsDir();
+                string[] localMaps = mapsDir == "" ? Array.Empty<string>()
+                    : System.IO.Directory.GetFiles(mapsDir, "*.bdmap")
+                        .Where(f => !f.EndsWith("-backup.bdmap"))
+                        .OrderBy(f => f).ToArray();
+                string beforeAll = Snapshot();
+                bool wasDirtyAll = _dirty;
+                string prevPathAll = _currentMapPath;
+                var importResults = new List<string>();
+                bool allImported = localMaps.Length >= 4;
+                // Read/validate each shipped map here; the full
+                // replace-import of each runs in a fresh process via
+                // --import-test (sequential full imports in one frame
+                // OOM the VM suite - geometry of every map at once).
+                foreach (string mapPath in localMaps)
+                {
+                    bool ok = TryReadImportedDto(mapPath, out var dto,
+                                  out string err)
+                              && dto.Roads.Count > 0;
+                    importResults.Add(
+                        System.IO.Path.GetFileName(mapPath) + "=" +
+                        (ok ? dto.Roads.Count + "r" : "FAIL " + err));
+                    allImported &= ok;
+                }
+                Check("import-all-local-maps", allImported,
+                    string.Join(" ", importResults));
+                // Dirty warning dialog + drag-drop rejection, and a
+                // failed import must not dirty/pollute undo.
+                _dirty = true;
+                int undoCountBefore = _undo.Count;
+                string badPath2 = ProjectSettings.GlobalizePath(
+                    "user://selftest_bad2.bdmap");
+                System.IO.File.WriteAllText(badPath2, "{broken");
+                bool badOk = !ImportBdmapFile(badPath2, showError: false)
+                    && _dirty && _undo.Count == undoCountBefore;
+                ConfirmImportReplace(localMaps.Length > 0
+                    ? localMaps[0] : badPath2);
+                var warnDlg = GetChildren().OfType<ConfirmationDialog>()
+                    .LastOrDefault(d => d.Visible &&
+                        d.DialogText.Contains("UNSAVED"));
+                bool warnOk = warnDlg != null;
+                if (warnDlg != null) { warnDlg.Hide(); warnDlg.QueueFree(); }
+                OnBdmapFilesDropped(new[] { "notes.txt" });
+                bool dropOk = _status.Text.Contains(".bdmap na");
+                Check("import-dirty-warning-drop",
+                    badOk && warnOk && dropOk,
+                    $"badPreserves={badOk} warn={warnOk} dropReject={dropOk}");
+                Restore(beforeAll);
+                _dirty = wasDirtyAll;
+                _currentMapPath = prevPathAll;
+                UpdateTitle();
+            }
             _streamingMode = profileStreaming; // don't rewrite profile
             SaveSettings();
             Check("settings-saved", System.IO.File.Exists(SettingsPath));

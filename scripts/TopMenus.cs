@@ -20,6 +20,9 @@ public partial class Main
             {
                 ("New Map", ConfirmNewMap),
                 ("Open Map...", () => _loadDialog.PopupCentered(new Vector2I(800, 500))),
+                ("Import .bdmap...", ShowImportBdmapDialog),
+                ("Import Map (merge into current)...", ShowImportMergeDialog),
+                ("---", () => { }),
                 ("Save Map...", () => _saveDialog.PopupCentered(new Vector2I(800, 500))),
                 ("Save As...", () => _saveDialog.PopupCentered(new Vector2I(800, 500))),
                 ("Recent Maps", ShowRecent),
@@ -166,6 +169,7 @@ public partial class Main
             var popup = mb.GetPopup();
             foreach (var (item, act) in items)
             {
+                if (item == "---") { popup.AddSeparator(); continue; }
                 popup.AddItem(item);
                 _menuActions[name + "|" + item] = act;
             }

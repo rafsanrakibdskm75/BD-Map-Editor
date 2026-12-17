@@ -9,7 +9,7 @@ using System.Text.Json;
 // recovery, help/about, logging, new map.
 public partial class Main
 {
-    public const string AppVersion = "2.18.0";
+    public const string AppVersion = "2.18.1";
     bool _dirty;
     string _currentMapPath = "";
     double _autosaveSeconds = 60;
@@ -380,7 +380,7 @@ public partial class Main
             SetStatus($"Settings saved: quality {_quality}, streaming {_streamingMode}, " +
                       $"MCP {(_mcpListening ? "on" : "off")}, sector {_sectorSize:0}m, grid {_gridStep:0}m, autosave {_autosaveSeconds}s");
         };
-        dlg.PopupCentered(new Vector2I(560, 520));
+        dlg.PopupCentered(new Vector2I(620, 600));
     }
 
     void ShowHelp()

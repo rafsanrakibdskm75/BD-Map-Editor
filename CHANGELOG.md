@@ -1,5 +1,30 @@
 # BD Map Editor - Changelog
 
+## v2.18.1 (2026-12-17) - Import .bdmap from local disk + hidden update server + debugging
+- Debugging audit fixes: failed import/merge no longer marks the map
+  dirty or pollutes Undo; nested null entries in map data are cleaned
+  instead of crashing; drag-and-drop also accepts old plain .json maps;
+  one-shot import dialogs are freed after use; Undo history is
+  capped by total snapshot size (big-map imports cannot OOM); import pickers use the
+  native local-disk file dialog. Self-test now imports every shipped local
+  maps/*.bdmap, checks every top-menu item is wired, the unsaved-changes
+  warning, and drag-drop rejection.
+- **Built-in update server**: update check prothome built-in update
+  server-e hoy (address software-er vitorei, Settings-e kichu bosate
+  hobe na, dialog-e kono address dekhabe na), na pele silent fallback.
+  User sudhu dekhe: update available version + notes + **Download &
+  Install**. Server-er bot-check page ashle software nijei solve kore
+  retry kore (check + download dutotei). Download-er pore SHA256
+  verify, mismatch hole install bondho.
+- **File > Import .bdmap...** (age File menu-te import chilo na): packed
+  ba plain-JSON .bdmap select kore current map replace; unsaved change
+  thakle warning. **File > Import Map (merge into current)...**: offset
+  (auto-east 50m gap ba manual X/Z) + rename-conflicts option diye
+  current map-er sathe merge, reference (connection/placed asset) remap.
+  .bdmap file window-te **drag-and-drop** korleo import/merge choice
+  ashe. Invalid/checksum file-e error dialog, current map untouched.
+  Imported file Recent Maps-e jog hoy.
+
 ## v2.18.0 (2026-12-17) - Continuous connect mesh + MultiPoint + BD maps
 - **EndpointBridge continuous mesh**: connecting two road points/endpoints auto-generates one continuous road mesh between them (tangent-aligned, width/elevation interpolated, edge lines + dashed centreline continuous, curb-return flare at T mouth; coverage 100%, elevDelta 0.000). UI snap + MCP `connect_endpoints`.
 - **Per-side customize**: Left/Right flare + width add independent, side mode Both/LeftOnly/RightOnly/None, panel sliders+spinboxes live preview, DTO/MCP; ramp merge uses same fields.

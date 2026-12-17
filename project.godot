@@ -3,7 +3,7 @@ config_version=5
 
 [application]
 config/name="BD Map Editor"
-config/version="2.18.0"
+config/version="2.18.1"
 config/icon="res://icon.png"
 boot_splash/bg_color=Color(0.04, 0.09, 0.15, 1)
 boot_splash/show_image=true

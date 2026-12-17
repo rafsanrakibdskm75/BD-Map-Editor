@@ -1,6 +1,6 @@
 ; Inno Setup script - compile on Windows with Inno Setup 6 (free)
 #define AppName "BD Map Editor"
-#define AppVersion "2.0.0"
+#define AppVersion "2.18.1"
 [Setup]
 AppName={#AppName}
 AppVersion={#AppVersion}

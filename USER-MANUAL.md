@@ -1,6 +1,6 @@
-# BD Map Editor - User Manual (v2.18.0)
+# BD Map Editor - User Manual (v2.18.1)
 
-New in v2.18.0: connect 2 road points = continuous mesh between them; Ctrl+click 3-5+ points + Multi Connect = one hub mesh, per-arm/side customize (flare/width), T-crossing markings. Ready maps in maps/ folder: dhaka-combined, dhaka-city, mawa-gazipur, airport-gazipur (Load kore khulo).
+New in v2.18.1: File > Import .bdmap from local disk (replace/merge/drag-drop), built-in hidden update server. v2.18.0: connect 2 road points = continuous mesh between them; Ctrl+click 3-5+ points + Multi Connect = one hub mesh, per-arm/side customize (flare/width), T-crossing markings. Ready maps in maps/ folder: dhaka-combined, dhaka-city, mawa-gazipur, airport-gazipur (Load kore khulo).
 
 ## Run (Windows)
 Unzip `BDMapEditor-Windows.zip`, double-click `BDMapEditor.exe`.
@@ -25,6 +25,19 @@ First run-e Windows SmartScreen warning ashle: More info -> Run anyway
    **Export** = .bdmap custom format (map+assets ek file-e),
    GLB / OBJ+MTL (3D), top-down PNG (UI map),
    sector pack (200m sector JSON + index), ba map JSON
+
+## Import .bdmap (File menu)
+- **File > Import .bdmap...** = .bdmap file (packed ba old plain JSON)
+  select koro, current map replace hoye import hobe. Unsaved change
+  thakle age warning asbe.
+- **File > Import Map (merge into current)...** = onno map current
+  map-er sathe jog hobe. Auto offset = current map-er purbe 50m gap;
+  chaile manual offset X/Z dao. Ek name thakle rename-conflicts on
+  rakhle `_imp` jog hoye alada hobe. Merge-er por **Save Map** diye
+  save kore nio (current file path bodlay na).
+- .bdmap file editor window-te **drag-and-drop** korleo import/merge
+  choice asbe. Vul/corrupted file hole error dialog dekhabe, current
+  map thik thakbe. Import kora file **Recent Maps**-eo paba.
 
 ## Move / Rotate / Scale tools (v2.15)
 Top bar ba left quick-tools theke **Move** select kore jekono point/object
@@ -61,11 +74,12 @@ ETS2 .pmd direct na - Blender SCS tools diye GLB baniye nao.
 - Custom texture .bdmap-er vitore pack hoye jay, map share korleo thakbe.
 
 ## Update (v2.14)
-- Top bar **Update** button: dialog-e result dekhabe (latest acho / update
-  ache / GitHub-e Release nai / network problem).
-- Update kaj korte GitHub repo-te Release publish thakte hobe (tag vX.Y.Z +
-  Windows zip attach). Release thakle Download & Install click-ei auto
-  update + restart.
+- Top bar **Update** button: dialog-e result dekhabe (latest acho /
+  update ache / network problem). Kono server address bosate hobe na -
+  built-in update server software-er vitorei ache, address dialog-e
+  dekhabe na.
+- Update thakle dialog-e notun version + notes asbe, **Download &
+  Install** click-ei auto download + install + restart hobe.
 
 ## AI / MCP - jekono AI diye map (v2.16)
 - Editor khulle AI bridge auto ON (status bar-e `MCP ● 28765`).

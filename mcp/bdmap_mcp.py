@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-BD Map Editor MCP server (v2.18.0) - ANY AI can build maps.
+BD Map Editor MCP server (v2.18.1) - ANY AI can build maps.
 
 Stdio MCP server (JSON-RPC 2.0, newline-delimited), Python 3 stdlib only.
 No pip install needed. Works with Claude Desktop, Cursor, VS Code, or any
@@ -49,7 +49,7 @@ import sys
 import zipfile
 from datetime import datetime, timezone
 
-VERSION = "2.18.0"
+VERSION = "2.18.1"
 _host = os.environ.get("BDMAP_BRIDGE_HOST", "127.0.0.1")
 # Localhost-only, enforced: a non-loopback host is never honoured.
 BRIDGE_HOST = _host if _host in ("127.0.0.1", "localhost", "::1") else "127.0.0.1"

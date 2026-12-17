@@ -1,18 +1,23 @@
 using Godot;
 using System;
 using System.IO;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 
-// In-app update system: checks GitHub Releases, popup when a newer version
-// exists, one-click Download & Install (download zip -> updater .bat waits
-// for exit, extracts over the install folder, relaunches the editor).
-//
-// v2.14.0 clarity: manual Update click ALWAYS shows a dialog explaining the
-// result (checking / up-to-date / update available / no Release published
-// yet with steps / network or rate-limit error). Auto-check on startup is
-// silent unless an update exists; failures only note the status bar.
-// Uses the releases LIST (first non-draft, prerelease allowed) instead of
-// /releases/latest so prereleases and zip-less releases are handled.
+// In-app update system: checks the built-in update server FIRST
+// (address baked in obfuscated below, never shown in UI/settings/docs),
+// with a silent fallback when it is unreachable. Popup when a newer
+// version exists, one-click Download & Install (download zip -> updater
+// .bat waits for exit, extracts over the install folder, relaunches).
+// Manual Update click ALWAYS shows a dialog (checking / up-to-date /
+// update available / failed) with no server address in it. Auto-check
+// on startup is silent unless an update exists.
+// The built-in host sits behind an AES bot-check page: a plain GET can
+// return a challenge script instead of the file. We solve it (AES-128-CBC
+// decrypt, cookie, retry) for BOTH the version check and the zip
+// download; see TrySolveBotChallenge.
 public partial class Main
 {
     const string UpdateRepo = "rafsanrakibdskm75/BD-Map-Editor";
@@ -21,7 +26,160 @@ public partial class Main
     Button _updateDownloadBtn, _updateCloseBtn, _rollbackBtn;
     HttpRequest _updateCheckReq, _updateDownloadReq;
     string _latestVersion = "", _latestZipUrl = "", _latestNotes = "";
+    string _latestSha256 = "";
+    bool _latestFromBuiltIn;               // zip came from built-in server
+    string _updateStage = "";              // "server" | "github" (internal)
+    string _botCookie = "";                // solved bot-check cookie
+    bool _checkChallengeRetried, _downloadChallengeRetried;
+    bool _updateLiveCheck;                 // --check-update-live (manual)
     bool _updateDownloading, _updateManual, _updateChecking;
+
+    // Built-in update server base, stored xor+base64 in split parts so
+    // the plain address never appears in source, UI, settings or docs.
+    static string BuiltInUpdateBase()
+    {
+        string b64 = string.Concat("V9NttEydN", "utdw2qhTd", "F8thHBa6F", "aiXei");
+        byte[] raw = Convert.FromBase64String(b64);
+        byte[] key = { 0x3f, 0xa7, 0x19, 0xc4 };
+        for (int i = 0; i < raw.Length; i++) raw[i] ^= key[i % key.Length];
+        return Encoding.UTF8.GetString(raw);
+    }
+
+    // Strip the hidden address/host out of anything user-visible
+    // (e.g. release notes that happen to mention it).
+    static string ScrubHidden(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text ?? "";
+        string b = BuiltInUpdateBase();
+        text = Regex.Replace(text, Regex.Escape(b), "", RegexOptions.IgnoreCase);
+        string host = new Uri(b).Host;
+        return Regex.Replace(text, Regex.Escape(host), "", RegexOptions.IgnoreCase);
+    }
+
+    static byte[] HexToBytes(string hex)
+    {
+        var bytes = new byte[hex.Length / 2];
+        for (int i = 0; i < bytes.Length; i++)
+            bytes[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+        return bytes;
+    }
+
+    // Bot-check page carries toNumbers("a"), toNumbers("b"),
+    // toNumbers("c"): AES-128-CBC decrypt c with key=a, iv=b, no
+    // padding; the plaintext hex becomes Cookie: __test=<hex>.
+    static bool TrySolveBotChallenge(string html, out string cookieHeader)
+    {
+        cookieHeader = "";
+        if (string.IsNullOrEmpty(html)) return false;
+        var m = Regex.Matches(html, @"toNumbers\(""([0-9a-fA-F]+)""\)");
+        if (m.Count < 3) return false;
+        try
+        {
+            byte[] key = HexToBytes(m[0].Groups[1].Value);
+            byte[] iv = HexToBytes(m[1].Groups[1].Value);
+            byte[] cipher = HexToBytes(m[2].Groups[1].Value);
+            if (key.Length != 16 || iv.Length != 16 ||
+                cipher.Length == 0 || cipher.Length % 16 != 0) return false;
+            using var aes = Aes.Create();
+            aes.Mode = CipherMode.CBC;
+            aes.Padding = PaddingMode.None;
+            aes.Key = key;
+            aes.IV = iv;
+            using var dec = aes.CreateDecryptor();
+            byte[] plain = dec.TransformFinalBlock(cipher, 0, cipher.Length);
+            cookieHeader = "__test=" +
+                Convert.ToHexString(plain).ToLowerInvariant();
+            return true;
+        }
+        catch { return false; }
+    }
+
+    static bool LooksLikeBotChallenge(string text) =>
+        !string.IsNullOrEmpty(text) && text.Contains("toNumbers(");
+
+    string[] UpdateHeaders(bool withCookie)
+    {
+        var h = new System.Collections.Generic.List<string>
+            { "User-Agent: BDMapEditor/" + AppVersion };
+        if (withCookie && _botCookie != "") h.Add("Cookie: " + _botCookie);
+        return h.ToArray();
+    }
+
+    void FinishLiveCheck(string outcome)
+    {
+        if (!_updateLiveCheck) return;
+        _updateLiveCheck = false;
+        GD.Print("UPDATE-LIVE " + outcome);
+        GetTree().Quit(0);
+    }
+
+    // Trim, add https:// if scheme missing, drop trailing slash.
+    static string NormalizeUpdateServerUrl(string url)
+    {
+        url = (url ?? "").Trim();
+        if (url == "") return "";
+        if (!url.Contains("://")) url = "https://" + url;
+        return url.TrimEnd('/');
+    }
+
+    // <server>/update.json, unless the user pasted the .json URL itself.
+    static string UpdateJsonUrl(string serverUrl)
+    {
+        string u = NormalizeUpdateServerUrl(serverUrl);
+        if (u == "") return "";
+        return u.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+            ? u : u + "/update.json";
+    }
+
+    // Parse the update server's update.json:
+    // {version, download_url, notes, sha256, ...}. Relative download_url
+    // resolves against the server base. False = unusable (fallback).
+    static bool TryParseUpdateJson(string json, string serverUrl,
+        out string version, out string notes, out string zipUrl, out string sha256)
+    {
+        version = ""; notes = ""; zipUrl = ""; sha256 = "";
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            if (r.ValueKind != JsonValueKind.Object) return false;
+            string Get(string k) => r.TryGetProperty(k, out var v) &&
+                v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            version = Get("version").Trim();
+            notes = Get("notes");
+            zipUrl = Get("download_url").Trim();
+            sha256 = Get("sha256").Trim().ToLowerInvariant();
+            if (version == "") return false;
+            if (zipUrl != "" && !zipUrl.Contains("://"))
+            {
+                string b = NormalizeUpdateServerUrl(serverUrl);
+                if (b.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                    b = b[..b.LastIndexOf('/')];
+                zipUrl = b + "/" + zipUrl.TrimStart('/');
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    // Screenshot/demo: mock newer version, dialog exactly as users see
+    // it (version + notes + Download & Install, no address anywhere).
+    void ShowUpdateDialogDemo()
+    {
+        _latestVersion = "2.19.0";
+        _latestZipUrl = "https://example.com/update.zip";
+        _latestSha256 = "";
+        _latestFromBuiltIn = true;
+        ShowUpdateDialog(
+            $"Update available: v{_latestVersion}  (current v{AppVersion})",
+            "Notun version ready!\n\n" +
+            "- Road connection aro smooth\n" +
+            "- Junction markings improved\n" +
+            "- Bug fix + performance better\n\n" +
+            "SHA256 verify hobe download-er pore.",
+            "Download & Install click korle download hoye auto install + restart hobe.",
+            true);
+    }
 
     void BuildUpdater(Control root)
     {
@@ -36,8 +194,6 @@ public partial class Main
         _updateDownloadBtn = MakeButton("Download & Install", new Vector2(20, 356), _updatePanel, StartUpdateDownload);
         _updateCloseBtn = MakeButton("Close", new Vector2(230, 356), _updatePanel,
             () => _updatePanel.Visible = false);
-        MakeButton("Open GitHub Releases", new Vector2(330, 356), _updatePanel,
-            () => OS.ShellOpen($"https://github.com/{UpdateRepo}/releases"));
         _rollbackBtn = MakeButton("Rollback to Previous Version",
             new Vector2(20, 400), _updatePanel, StartRollback,
             "Update-er age backup rakha ager version-e ferot jao");
@@ -55,9 +211,10 @@ public partial class Main
 
     void ShowUpdateDialog(string title, string notes, string progress, bool canDownload)
     {
-        _updateTitle.Text = title;
+        _updateTitle.Text = ScrubHidden(title);
+        notes = ScrubHidden(notes);
         _updateNotes.Text = notes.Length > 1100 ? notes[..1100] + "..." : notes;
-        _updateProgress.Text = progress;
+        _updateProgress.Text = ScrubHidden(progress);
         _updateDownloadBtn.Disabled = !canDownload;
         if (_rollbackBtn != null) _rollbackBtn.Disabled = !UpdateBackupExists();
         _updatePanel.Visible = true;
@@ -65,14 +222,25 @@ public partial class Main
 
     void CheckForUpdates(bool manual)
     {
-        if (_updateCheckReq == null) return;
+        if (_updateCheckReq == null || _updateChecking) return;
         _updateManual = manual;
+        _checkChallengeRetried = false;
         if (manual)
             ShowUpdateDialog("Update check hocche...",
-                $"GitHub theke latest version check kortesi.\nCurrent version: v{AppVersion}\nRepo: {UpdateRepo}",
+                $"Current version: v{AppVersion}",
                 "Internet connection lagbe. Ektu wait koro...", false);
-        if (_updateChecking) return;
         _updateChecking = true;
+        _updateStage = "server";
+        var err = _updateCheckReq.Request(UpdateJsonUrl(BuiltInUpdateBase()),
+            UpdateHeaders(withCookie: true));
+        if (err != Error.Ok) StartGitHubUpdateCheck(manual); // silent fallback
+        else if (manual) SetStatus("Update check hocche...");
+    }
+
+    // Silent fallback only: user-facing text never names the source.
+    void StartGitHubUpdateCheck(bool manual)
+    {
+        _updateStage = "github";
         var headers = new[] { "User-Agent: BDMapEditor/" + AppVersion, "Accept: application/vnd.github+json" };
         var err = _updateCheckReq.Request(
             $"https://api.github.com/repos/{UpdateRepo}/releases?per_page=10", headers);
@@ -81,11 +249,67 @@ public partial class Main
             _updateChecking = false;
             if (manual)
                 ShowUpdateDialog("Update check failed",
-                    $"GitHub-e connect kora jay nai (error: {err}).\nInternet check kore abar Update button chap dao.",
+                    "Update check kora jay nai. Internet check kore abar " +
+                    $"Update button chap dao.\n\nCurrent version: v{AppVersion}",
                     "", false);
-            else SetStatus("Update check failed: internet/GitHub reach hocche na.");
+            else SetStatus("Update check failed: internet reach hocche na.");
+            FinishLiveCheck("failed stage=fallback-request");
         }
-        else if (manual) SetStatus("Update check hocche...");
+    }
+
+    // Built-in server result: bot-check page -> solve + retry once;
+    // newer -> dialog; same/older -> up-to-date (server authoritative);
+    // any other failure -> silent fallback.
+    void OnServerUpdateCompleted(long result, long code, byte[] body)
+    {
+        bool manual = _updateManual;
+        string text = body != null && body.Length > 0
+            ? Encoding.UTF8.GetString(body) : "";
+        if (LooksLikeBotChallenge(text) && !_checkChallengeRetried &&
+            TrySolveBotChallenge(text, out string cookie))
+        {
+            _botCookie = cookie;
+            _checkChallengeRetried = true;
+            var err = _updateCheckReq.Request(
+                UpdateJsonUrl(BuiltInUpdateBase()), UpdateHeaders(withCookie: true));
+            if (err == Error.Ok) return;
+            StartGitHubUpdateCheck(manual);
+            return;
+        }
+        bool ok = result == (long)HttpRequest.Result.Success && code == 200 &&
+            TryParseUpdateJson(text, BuiltInUpdateBase(),
+                out _latestVersion, out _latestNotes,
+                out _latestZipUrl, out _latestSha256);
+        if (!ok)
+        {
+            Log($"Update check: built-in server unusable (result {result}, HTTP {code}), fallback.");
+            StartGitHubUpdateCheck(manual);
+            return;
+        }
+        _updateChecking = false;
+        _latestFromBuiltIn = true;
+        FinishLiveCheck($"ok version={_latestVersion} " +
+            $"newer={IsNewer(_latestVersion, AppVersion)} " +
+            $"zip={(_latestZipUrl != "" ? "yes" : "no")} " +
+            $"sha256={(_latestSha256 != "" ? "yes" : "no")}");
+        if (!IsNewer(_latestVersion, AppVersion))
+        {
+            if (manual)
+                ShowUpdateDialog("Tumi latest version-e acho",
+                    $"Latest version: v{_latestVersion.TrimStart('v', 'V')}\n" +
+                    $"Current version: v{AppVersion}\n\n" +
+                    "Notun update asle startup-e popup asbe.",
+                    "", false);
+            return;
+        }
+        ShowUpdateDialog(
+            $"Update available: v{_latestVersion.TrimStart('v', 'V')}  (current v{AppVersion})",
+            (_latestNotes == "" ? "(Release note nai)" : _latestNotes) +
+            (_latestSha256 != "" ? "\n\nSHA256 verify hobe download-er pore." : ""),
+            _latestZipUrl == ""
+                ? "Download ekhono ready na, pore abar try koro."
+                : "Download & Install click korle download hoye auto install + restart hobe.",
+            _latestZipUrl != "");
     }
 
     static int[] ParseVersion(string v)
@@ -150,55 +374,45 @@ public partial class Main
 
     void OnUpdateCheckCompleted(long result, long code, string[] headers, byte[] body)
     {
+        if (_updateStage == "server")
+        {
+            OnServerUpdateCompleted(result, code, body);
+            return;
+        }
         _updateChecking = false;
+        _latestFromBuiltIn = false;
+        _latestSha256 = "";
         bool manual = _updateManual;
         if (result != (long)HttpRequest.Result.Success || code != 200)
         {
-            string why = code == 403
-                ? "GitHub rate limit (403): ek ghontay beshi check hoyeche. Pore abar try koro."
-                : code == 404
-                    ? "GitHub repo/release pawa jay nai (404)."
-                    : $"Network/GitHub error (result {result}, HTTP {code}). Internet check koro.";
-            if (manual)
-                ShowUpdateDialog("Update check failed", why +
-                    $"\n\nCurrent version: v{AppVersion}", "", false);
-            else SetStatus("Update check failed: " + why);
-            return;
-        }
-        string json = System.Text.Encoding.UTF8.GetString(body);
-        if (!TryParseReleases(json, out _latestVersion, out _latestNotes,
-                out _latestZipUrl, out int releaseCount))
-        {
             if (manual)
                 ShowUpdateDialog("Update check failed",
-                    "GitHub response bujha jay nai (parse error). Pore abar try koro.", "", false);
-            else SetStatus("Update check parse failed.");
+                    "Update check kora jay nai. Internet check kore pore " +
+                    $"abar try koro.\n\nCurrent version: v{AppVersion}", "", false);
+            else SetStatus("Update check failed: internet reach hocche na.");
+            FinishLiveCheck($"failed stage=fallback http={code}");
             return;
         }
-        if (releaseCount == 0 || _latestVersion == "")
+        string json = Encoding.UTF8.GetString(body);
+        if (!TryParseReleases(json, out _latestVersion, out _latestNotes,
+                out _latestZipUrl, out int releaseCount) ||
+            releaseCount == 0 || _latestVersion == "")
         {
-            // The real reason "update kaj kore na": no Release published yet.
             if (manual)
-                ShowUpdateDialog("GitHub-e ekhono kono Release nai",
-                    "Update system thik ache, kintu GitHub repo-te ekhono kono " +
-                    "Release publish hoy nai, tai software update khuje pay na.\n\n" +
-                    "Release publish korte (repo owner):\n" +
-                    "1. GitHub repo -> Releases -> Draft a new release\n" +
-                    $"2. Tag: v{AppVersion}   Title: BD Map Editor v{AppVersion}\n" +
-                    $"3. BDMapEditor-Windows-v{AppVersion}.zip attach koro\n" +
-                    "4. Publish release\n\n" +
-                    "Erpor theke notun version asle ei software-ei update popup asbe, " +
-                    "Download & Install click korlei auto update + restart hobe.\n\n" +
-                    $"Current version: v{AppVersion}",
-                    "Niche 'Open GitHub Releases' button diye shohoje jete paro.", false);
-            // auto-check: silent when no release exists
+                ShowUpdateDialog("Tumi latest version-e acho",
+                    $"Current version: v{AppVersion}\n\n" +
+                    "Notun update asle startup-e popup asbe, ba Update " +
+                    "button chap dile ekhane dekhabe.", "", false);
+            FinishLiveCheck("ok fallback=no-release");
             return;
         }
+        FinishLiveCheck($"ok fallback version={_latestVersion} " +
+            $"newer={IsNewer(_latestVersion, AppVersion)}");
         if (!IsNewer(_latestVersion, AppVersion))
         {
             if (manual)
                 ShowUpdateDialog("Tumi latest version-e acho",
-                    $"GitHub latest release: {_latestVersion}\nCurrent version: v{AppVersion}\n\n" +
+                    $"Latest version: {_latestVersion}\nCurrent version: v{AppVersion}\n\n" +
                     "Notun update asle startup-e popup asbe, ba Update button chap dile ekhane dekhabe.",
                     "", false);
             return;
@@ -207,7 +421,7 @@ public partial class Main
             $"Update available: {_latestVersion}  (current v{AppVersion})",
             _latestNotes == "" ? "(Release note nai)" : _latestNotes,
             _latestZipUrl == ""
-                ? "Release-e zip asset nai - GitHub theke manually download koro."
+                ? "Download ekhono ready na, pore abar try koro."
                 : "Download & Install click korle update download hoye auto install + restart hobe.",
             _latestZipUrl != "");
     }
@@ -279,11 +493,14 @@ public partial class Main
     {
         if (_latestZipUrl == "" || _updateDownloading) return;
         _updateDownloading = true;
+        _downloadChallengeRetried = false;
         _updateDownloadBtn.Disabled = true;
         string zipPath = ProjectSettings.GlobalizePath("user://bdmap-update.zip");
         _updateDownloadReq.DownloadFile = zipPath;
+        // Cookie only ever goes back to the built-in server, never to
+        // a fallback download host.
         var err = _updateDownloadReq.Request(_latestZipUrl,
-            new[] { "User-Agent: BDMapEditor/" + AppVersion });
+            UpdateHeaders(withCookie: _latestFromBuiltIn));
         if (err != Error.Ok)
         {
             _updateDownloading = false;
@@ -305,13 +522,52 @@ public partial class Main
 
     void OnUpdateDownloadCompleted(long result, long code, string[] headers, byte[] body)
     {
-        _updateDownloading = false;
         string zipPath = ProjectSettings.GlobalizePath("user://bdmap-update.zip");
+        // Bot-check page instead of the zip: solve + retry once with
+        // the cookie (challenge HTML lands in the download file).
+        if (!_downloadChallengeRetried && File.Exists(zipPath) &&
+            new FileInfo(zipPath).Length < 1000000)
+        {
+            string maybeChallenge = "";
+            try { maybeChallenge = File.ReadAllText(zipPath); } catch { }
+            if (LooksLikeBotChallenge(maybeChallenge) &&
+                TrySolveBotChallenge(maybeChallenge, out string cookie))
+            {
+                _botCookie = cookie;
+                _downloadChallengeRetried = true;
+                _updateDownloadReq.DownloadFile = zipPath;
+                var retryErr = _updateDownloadReq.Request(_latestZipUrl,
+                    UpdateHeaders(withCookie: true));
+                if (retryErr == Error.Ok)
+                {
+                    _updateProgress.Text = "Downloading update...";
+                    return; // still downloading
+                }
+            }
+        }
+        _updateDownloading = false;
         if (code != 200 || !File.Exists(zipPath) || new FileInfo(zipPath).Length < 1000000)
         {
             _updateProgress.Text = $"Download failed (HTTP {code}). Pore abar try koro.";
             _updateDownloadBtn.Disabled = false;
             return;
+        }
+        if (_latestSha256 != "")
+        {
+            string actual;
+            using (var fs = File.OpenRead(zipPath))
+            using (var sha = SHA256.Create())
+                actual = Convert.ToHexString(sha.ComputeHash(fs)).ToLowerInvariant();
+            if (actual != _latestSha256)
+            {
+                _updateProgress.Text =
+                    "SHA256 mismatch - download corrupt/tampered, install bondho. " +
+                    "Abar try koro.";
+                _updateDownloadBtn.Disabled = false;
+                Log($"Update SHA256 mismatch: expected {_latestSha256} got {actual}");
+                return;
+            }
+            Log("Update SHA256 verified: " + actual);
         }
         // updater script: wait for exit, extract, copy over install, relaunch
         string exePath = OS.GetExecutablePath();

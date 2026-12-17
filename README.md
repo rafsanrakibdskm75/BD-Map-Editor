@@ -1,4 +1,4 @@
-# BD Map Editor v2.18.0 — C# Foundation (Part 1 + Part 2)
+# BD Map Editor v2.18.1 — C# Foundation (Part 1 + Part 2)
 
 Godot 4.4 .NET (C#) + Visual Studio 2022. Best-result stack decision 2026-12-11.
 GDScript Part 1 kept as backup in `../BDMapEditor-Part1/` (0 loss).

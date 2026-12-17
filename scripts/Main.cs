@@ -284,6 +284,15 @@ public partial class Main : Node3D
                 CallDeferred(nameof(ShowAssetManagerDemo));
             else if (arg == "--show-about")
                 CallDeferred(nameof(ShowAbout));
+            else if (arg == "--show-file-menu")
+                CallDeferred(nameof(ShowFileMenuDemo));
+            else if (arg == "--show-update-dialog")
+                CallDeferred(nameof(ShowUpdateDialogDemo));
+            else if (arg == "--check-update-live")
+            {
+                _updateLiveCheck = true;
+                CallDeferred(nameof(CheckForUpdates), true);
+            }
             else if (arg == "--show-validator")
                 CallDeferred(nameof(ShowValidatorDemo));
             else if (arg == "--show-tutorial")
@@ -366,6 +375,9 @@ public partial class Main : Node3D
             else if (arg.StartsWith("--show-merge-stage="))
                 CallDeferred(nameof(ShowMergeStage),
                     arg["--show-merge-stage=".Length..]);
+            else if (arg.StartsWith("--import-test="))
+                CallDeferred(nameof(RunImportTest),
+                    arg["--import-test=".Length..]);
             else if (arg.StartsWith("--load-map="))
             {
                 string mapPath = arg["--load-map=".Length..];
@@ -413,7 +425,11 @@ public partial class Main : Node3D
         UpdatePerfHud(true);
         SetStatus($"BD Map Editor v{AppVersion} ready. Q:{_quality}, stream:{_streamingMode}" +
                   (_mcpListening ? ", MCP on." : "."));
-        if (!OS.GetCmdlineUserArgs().Contains("--self-test"))
+        if (!OS.GetCmdlineUserArgs().Contains("--self-test") &&
+            !OS.GetCmdlineUserArgs().Contains("--show-update-dialog") &&
+            !OS.GetCmdlineUserArgs().Contains("--check-update-live") &&
+            !OS.GetCmdlineUserArgs().Any(a =>
+                a.StartsWith("--import-test=")))
             GetTree().CreateTimer(3.0).Timeout += () => CheckForUpdates(false);
         CallDeferred(nameof(MaybeShowFirstLaunchTutorial));
     }
@@ -1912,6 +1928,7 @@ public partial class Main : Node3D
         _loadDialog.Filters = new[] { "*.bdmap ; BD Map" };
         _loadDialog.FileSelected += LoadMap;
         AddChild(_loadDialog);
+        BuildBdmapImportUi(root); // File > Import .bdmap / merge / drop
         BuildQuickTools(root);
         BuildBridgeWizard(root);
         BuildUpdater(root);
@@ -3136,6 +3153,15 @@ public partial class Main : Node3D
         MarkDirty();
         _undo.Add(Snapshot());
         if (_undo.Count > 100) _undo.RemoveAt(0);
+        // Cap total undo memory: full-map snapshots of a big city map
+        // are megabytes each; 100 of them can OOM a low-end PC.
+        long undoBytes = 0;
+        foreach (string snap in _undo) undoBytes += snap.Length;
+        while (_undo.Count > 5 && undoBytes > 64_000_000)
+        {
+            undoBytes -= _undo[0].Length;
+            _undo.RemoveAt(0);
+        }
         _redo.Clear();
     }
 
